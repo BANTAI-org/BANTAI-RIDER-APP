@@ -5,6 +5,11 @@ class NetworkSettings {
 
   static String get baseUrl => _required('API_BASE_URL');
 
+  static String? get piCameraBaseUrl {
+    final value = dotenv.env['PI_CAMERA_BASE_URL']?.trim();
+    return value == null || value.isEmpty ? null : value;
+  }
+
   static Duration get requestTimeout => Duration(
     seconds: int.tryParse(dotenv.env['API_TIMEOUT_SECONDS'] ?? '') ?? 15,
   );

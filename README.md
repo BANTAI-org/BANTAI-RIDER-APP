@@ -60,6 +60,10 @@ Copy `.env.example` to `.env` before running the app. `.env` is ignored by Git a
 
 `API_BASE_URL` should point to the NestJS API, for example `http://10.0.2.2:3000/api/v1` for an Android emulator. Keep secrets out of this file: Flutter environment files are bundled into the client application and are not secure storage.
 
+`PI_CAMERA_BASE_URL` is the reachable root URL of the BANTAI Pi server, for example `http://192.168.1.50:8000` on the same local network. The Live Camera View uses its `/stream/mjpeg/0` and `/stream/mjpeg/1` routes. Replace the example address with the Pi's address; do not put Cloudflare Access service-token credentials in the app.
+
+The direct Pi stream uses HTTP on the local network by default. Android permits cleartext traffic at the app level to support this connection, so use it only on a trusted network; deploy HTTPS for connections over untrusted networks.
+
 ## NestJS Connection
 
 The API URL and timeout are read from `.env`; endpoint paths remain code constants in `NetworkSettings`.

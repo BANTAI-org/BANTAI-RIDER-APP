@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../../../core/constants/network_settings.dart';
 import '../controllers/scan_controller.dart';
 import '../widgets/scan_camera_widget.dart';
 import '../widgets/scan_pair_widget.dart';
@@ -19,6 +20,8 @@ class ScanPage extends StatefulWidget {
 class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
   late final ScanController _controller;
   late final bool _ownsController;
+  LiveCameraSource _cameraSource = LiveCameraSource.phone;
+  int _piCameraIndex = 0;
 
   @override
   void initState() {
@@ -42,9 +45,20 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
 
   void _refresh() => setState(() {});
 
+  void _selectCameraSource(LiveCameraSource source) {
+    if (_cameraSource == source) return;
+    setState(() => _cameraSource = source);
+    if (source == LiveCameraSource.phone) {
+      unawaited(_controller.initializeCamera());
+    } else {
+      unawaited(_controller.pauseCamera());
+    }
+  }
+
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) {
+    if (state == AppLifecycleState.resumed &&
+        _cameraSource == LiveCameraSource.phone) {
       unawaited(_controller.initializeCamera());
     } else if (state == AppLifecycleState.inactive ||
         state == AppLifecycleState.paused) {
@@ -80,6 +94,12 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
                       isCameraLoading: _controller.isCameraLoading,
                       cameraError: _controller.cameraError,
                       onRetryCamera: _controller.initializeCamera,
+                      source: _cameraSource,
+                      onSourceChanged: _selectCameraSource,
+                      piCameraBaseUrl: NetworkSettings.piCameraBaseUrl,
+                      piCameraIndex: _piCameraIndex,
+                      onPiCameraChanged: (index) =>
+                          setState(() => _piCameraIndex = index),
                       isDownloading: _controller.isDownloading,
                       onDownloadClip: _controller.downloadBufferedClip,
                     ),
