@@ -30,7 +30,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
     _controller = widget.controller ?? ScanController();
     _ownsController = widget.controller == null;
     _controller.addListener(_refresh);
-    unawaited(_controller.initializeCamera());
+    unawaited(_controller.refreshPiStream());
   }
 
   @override

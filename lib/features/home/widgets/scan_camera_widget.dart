@@ -414,7 +414,7 @@ class _MjpegPreviewState extends State<_MjpegPreview> {
           if (previousByte == 0xFF && byte == 0xD9) {
             final frame = Uint8List.fromList(frameBytes);
             receivedFrame = true;
-            firstFrameTimeout?.cancel();
+            firstFrameTimeout.cancel();
             if (mounted && connectionId == _connectionId) {
               setState(() => _frame = frame);
             }
