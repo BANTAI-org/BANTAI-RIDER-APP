@@ -1,8 +1,9 @@
 import 'dart:async';
+import 'dart:convert';
 
+import 'package:bantai_rider_app/domain/entities/pi_health_data.dart';
 import 'package:http/http.dart' as http;
 
-import 'package:camera/camera.dart' as camera;
 import 'package:flutter/foundation.dart';
 
 import '../../../data/services/provisioning_service.dart';
@@ -22,6 +23,8 @@ enum ProvisioningStep {
 }
 
 class ScanController extends ChangeNotifier {
+  static const piHealthCheckInterval = Duration(seconds: 10);
+
   ScanController({ProvisioningService? provisioningService})
     : _provisioningService = provisioningService ?? ProvisioningService();
 
@@ -34,16 +37,18 @@ class ScanController extends ChangeNotifier {
   bool _isProvisioning = false;
   String? _pairingError;
   String? _lastScannedCode;
-  bool _isCameraLoading = false;
-  String? _cameraError;
-  camera.CameraController? _cameraController;
 
   ProvisioningStep _provisioningStep = ProvisioningStep.idle;
   PiIdentity? _scannedPiIdentity;
   String? _setupToken;
   HotspotCredentials? _hotspotCredentials;
   String? _piStreamUrl;
+  PiHealthData? _piHealth;
   List<String> _piStreamCandidates = const [];
+  Timer? _piHealthCheckTimer;
+  Future<void>? _piHealthCheckTask;
+  bool _isPiChecking = false;
+  bool _isDisposed = false;
 
   ScanMode get mode => _mode;
   bool get isDownloading => _isDownloading;
@@ -51,27 +56,66 @@ class ScanController extends ChangeNotifier {
   bool get isPairing => _isPairing;
   String? get pairingError => _pairingError;
   String? get lastScannedCode => _lastScannedCode;
-  bool get isCameraLoading => _isCameraLoading;
-  String? get cameraError => _cameraError;
-  camera.CameraController? get cameraController => _cameraController;
 
   ProvisioningStep get provisioningStep => _provisioningStep;
   PiIdentity? get scannedPiIdentity => _scannedPiIdentity;
   String? get setupToken => _setupToken;
   HotspotCredentials? get hotspotCredentials => _hotspotCredentials;
   String? get piStreamUrl => _piStreamUrl;
+  PiHealthData? get piHealth => _piHealth;
   List<String> get piStreamCandidates => _piStreamCandidates;
+  bool get isPiOnline => _piHealth != null;
+  bool get isPiChecking => _isPiChecking;
 
   String get deviceName => _scannedPiIdentity?.deviceId ?? 'Pi 5 Connection';
   String get deviceIdentifier =>
       _scannedPiIdentity?.deviceId ?? 'BANTAI-PI-4471';
   String get firmwareVersion => 'Firmware 2.4.1';
 
-  Future<void> refreshPiStream() => _preparePiStreamCandidates();
+  void startPiHealthChecks() {
+    if (_piHealthCheckTimer != null) return;
+
+    unawaited(refreshPiStream());
+    _piHealthCheckTimer = Timer.periodic(piHealthCheckInterval, (_) {
+      unawaited(refreshPiStream());
+    });
+  }
+
+  void stopPiHealthChecks() {
+    _piHealthCheckTimer?.cancel();
+    _piHealthCheckTimer = null;
+  }
+
+  Future<void> refreshPiStream() {
+    if (_isDisposed) return Future<void>.value();
+
+    final activeCheck = _piHealthCheckTask;
+    if (activeCheck != null) return activeCheck;
+
+    final check = _runPiHealthCheck();
+    _piHealthCheckTask = check;
+    return check.whenComplete(() {
+      if (identical(_piHealthCheckTask, check)) {
+        _piHealthCheckTask = null;
+      }
+    });
+  }
+
+  Future<void> _runPiHealthCheck() async {
+    _isPiChecking = true;
+    notifyListeners();
+    try {
+      await _preparePiStreamCandidates();
+    } finally {
+      _isPiChecking = false;
+      if (!_isDisposed) notifyListeners();
+    }
+  }
 
   Future<void> _preparePiStreamCandidates() async {
     final identity = _scannedPiIdentity;
     final candidates = <String>[
+      NetworkSettings.piCameraBaseUrl,
       if (_provisioningService.streamUrl?.trim().isNotEmpty == true)
         _provisioningService.streamUrl!.trim(),
       if (identity?.streamUrl?.trim().isNotEmpty == true)
@@ -86,37 +130,56 @@ class ScanController extends ChangeNotifier {
 
     final uniqueCandidates = <String>[];
     for (final candidate in candidates) {
-      final uri = Uri.tryParse(candidate);
-      if (uri == null || !uri.hasScheme || uri.host.isEmpty) continue;
-      final normalized = uri
-          .replace(path: '', query: '', fragment: '')
-          .toString();
-      final withoutTrailingSlash = normalized.endsWith('/')
-          ? normalized.substring(0, normalized.length - 1)
-          : normalized;
-      if (!uniqueCandidates.contains(withoutTrailingSlash)) {
-        uniqueCandidates.add(withoutTrailingSlash);
+      final normalized = NetworkSettings.normalizeBaseUrl(candidate);
+      if (normalized != null && !uniqueCandidates.contains(normalized)) {
+        uniqueCandidates.add(normalized);
       }
     }
 
     _piStreamCandidates = uniqueCandidates;
-    _piStreamUrl = null;
-    notifyListeners();
-
-    for (final baseUrl in uniqueCandidates) {
-      try {
-        final response = await http
-            .get(Uri.parse('$baseUrl/api/status'))
-            .timeout(const Duration(seconds: 2));
-        if (response.statusCode >= 200 && response.statusCode < 300) {
-          _piStreamUrl = baseUrl;
-          notifyListeners();
-          return;
-        }
-      } catch (_) {
-        // Try the next provisioning or mDNS fallback.
+    final currentUrl = _piStreamUrl;
+    if (currentUrl != null && uniqueCandidates.contains(currentUrl)) {
+      final currentHealth = await _checkPiHealth(currentUrl);
+      if (currentHealth != null) {
+        _piStreamUrl = currentHealth.key;
+        _piHealth = currentHealth.value;
+        return;
       }
     }
+
+    final fallbackCandidates = uniqueCandidates.where(
+      (candidate) => candidate != currentUrl,
+    );
+    final checks = await Future.wait(fallbackCandidates.map(_checkPiHealth));
+    for (final health in checks) {
+      if (health == null) continue;
+      _piStreamUrl = health.key;
+      _piHealth = health.value;
+      return;
+    }
+    _piStreamUrl = null;
+    _piHealth = null;
+  }
+
+  Future<MapEntry<String, PiHealthData>?> _checkPiHealth(String baseUrl) async {
+    try {
+      final response = await http
+          .get(Uri.parse('$baseUrl${NetworkSettings.healthPath}'))
+          .timeout(const Duration(seconds: 2));
+      if (response.statusCode < 200 || response.statusCode >= 300) return null;
+
+      final payload = jsonDecode(response.body);
+      if (payload is! Map<String, dynamic>) {
+        debugPrint('[BANTAI] Invalid Pi health response from $baseUrl');
+        return null;
+      }
+      return MapEntry(baseUrl, PiHealthData.fromJson(payload));
+    } on FormatException catch (error) {
+      debugPrint('[BANTAI] Invalid Pi health payload from $baseUrl: $error');
+    } catch (_) {
+      // Try the next provisioning or mDNS fallback.
+    }
+    return null;
   }
 
   void selectMode(ScanMode mode) {
@@ -125,53 +188,6 @@ class ScanController extends ChangeNotifier {
     }
     _mode = mode;
     notifyListeners();
-  }
-
-  Future<void> initializeCamera() async {
-    if (_cameraController?.value.isInitialized == true || _isCameraLoading) {
-      return;
-    }
-
-    _isCameraLoading = true;
-    _cameraError = null;
-    notifyListeners();
-
-    try {
-      final cameras = await camera.availableCameras();
-      if (cameras.isEmpty) {
-        throw camera.CameraException(
-          'NoCameraAvailable',
-          'No camera is available on this device.',
-        );
-      }
-
-      final description = cameras.firstWhere(
-        (item) => item.lensDirection == camera.CameraLensDirection.front,
-        orElse: () => cameras.first,
-      );
-      final controller = camera.CameraController(
-        description,
-        camera.ResolutionPreset.high,
-        enableAudio: false,
-      );
-      await controller.initialize();
-      _cameraController = controller;
-    } on camera.CameraException catch (error) {
-      _cameraError = _cameraErrorMessage(error);
-    } catch (error) {
-      _cameraError = 'Unable to access the camera: $error';
-    } finally {
-      _isCameraLoading = false;
-      notifyListeners();
-    }
-  }
-
-  Future<void> pauseCamera() async {
-    final controller = _cameraController;
-    _cameraController = null;
-    if (controller != null) {
-      await controller.dispose();
-    }
   }
 
   Future<void> downloadBufferedClip() async {
@@ -300,7 +316,7 @@ class ScanController extends ChangeNotifier {
       debugPrint('[BANTAI] startProvisioning: credentials=$success');
 
       if (success) {
-        await _preparePiStreamCandidates();
+        await refreshPiStream();
         _provisioningStep = ProvisioningStep.completed;
         _isPaired = true;
         notifyListeners();
@@ -333,6 +349,7 @@ class ScanController extends ChangeNotifier {
     _setupToken = null;
     _hotspotCredentials = null;
     _piStreamUrl = null;
+    _piHealth = null;
     _piStreamCandidates = const [];
     _pairingError = null;
     notifyListeners();
@@ -352,6 +369,7 @@ class ScanController extends ChangeNotifier {
   void unpairDevice() {
     _isPaired = false;
     _piStreamUrl = null;
+    _piHealth = null;
     _piStreamCandidates = const [];
     notifyListeners();
     // TODO(backend): Stop recording and clear the paired device keys.
@@ -363,23 +381,9 @@ class ScanController extends ChangeNotifier {
 
   @override
   void dispose() {
+    _isDisposed = true;
+    stopPiHealthChecks();
     unawaited(_provisioningService.disconnect());
-    final controller = _cameraController;
-    _cameraController = null;
-    if (controller != null) {
-      unawaited(controller.dispose());
-    }
     super.dispose();
-  }
-
-  String _cameraErrorMessage(camera.CameraException error) {
-    return switch (error.code) {
-      'CameraAccessDenied' =>
-        'Camera access was denied. Allow camera access in Settings.',
-      'CameraAccessDeniedWithoutPrompt' =>
-        'Camera access is disabled. Allow camera access in Settings.',
-      'CameraAccessRestricted' => 'Camera access is restricted on this device.',
-      _ => error.description ?? 'Unable to access the camera.',
-    };
   }
 }

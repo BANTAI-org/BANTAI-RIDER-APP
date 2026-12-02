@@ -2,37 +2,35 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:bantai_rider_app/domain/entities/pi_health_data.dart';
 import 'package:flutter/material.dart';
-import 'package:camera/camera.dart';
 import 'package:http/http.dart' as http;
 
-enum LiveCameraSource { phone, piServer }
+
 
 class ScanCameraWidget extends StatelessWidget {
   const ScanCameraWidget({
     super.key,
-    required this.cameraController,
-    required this.isCameraLoading,
-    required this.cameraError,
-    required this.onRetryCamera,
-    required this.source,
-    required this.onSourceChanged,
     required this.piCameraBaseUrl,
     required this.piCameraIndex,
     required this.onPiCameraChanged,
+    required this.isPiOnline,
+    required this.isPiChecking,
+    required this.piHealth,
+    required this.healthCheckIntervalSeconds,
+    required this.onRefreshPiStream,
     required this.isDownloading,
     required this.onDownloadClip,
   });
 
-  final CameraController? cameraController;
-  final bool isCameraLoading;
-  final String? cameraError;
-  final VoidCallback onRetryCamera;
-  final LiveCameraSource source;
-  final ValueChanged<LiveCameraSource> onSourceChanged;
   final String? piCameraBaseUrl;
   final int piCameraIndex;
   final ValueChanged<int> onPiCameraChanged;
+  final bool isPiOnline;
+  final bool isPiChecking;
+  final PiHealthData? piHealth;
+  final int healthCheckIntervalSeconds;
+  final Future<void> Function() onRefreshPiStream;
   final bool isDownloading;
   final VoidCallback onDownloadClip;
 
@@ -50,31 +48,31 @@ class ScanCameraWidget extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 12),
-        _CameraSourceSelector(source: source, onSourceChanged: onSourceChanged),
-        if (source == LiveCameraSource.piServer) ...[
-          const SizedBox(height: 10),
-          _PiCameraSelector(
-            selectedIndex: piCameraIndex,
-            onSelected: onPiCameraChanged,
-          ),
-        ],
+        _PiConnectionStatus(
+          isOnline: isPiOnline,
+          isChecking: isPiChecking,
+          health: piHealth,
+          intervalSeconds: healthCheckIntervalSeconds,
+        ),
+        const SizedBox(height: 12),
+        _PiCameraSelector(
+          selectedIndex: piCameraIndex,
+          onSelected: onPiCameraChanged,
+        ),
         const SizedBox(height: 12),
         _CameraPreview(
-          controller: cameraController,
-          isLoading: isCameraLoading,
-          error: cameraError,
-          onRetry: onRetryCamera,
-          source: source,
           piCameraBaseUrl: piCameraBaseUrl,
           piCameraIndex: piCameraIndex,
+          isPiOnline: isPiOnline,
+          isPiChecking: isPiChecking,
+          healthCheckIntervalSeconds: healthCheckIntervalSeconds,
+          onRefreshPiStream: onRefreshPiStream,
         ),
         const SizedBox(height: 7),
         Padding(
           padding: const EdgeInsets.only(left: 3),
           child: Text(
-            source == LiveCameraSource.phone
-                ? 'Front Camera (180°)'
-                : 'BANTAI Pi Camera $piCameraIndex',
+            'BANTAI Pi Camera $piCameraIndex',
             style: const TextStyle(color: Color(0xFF85868E), fontSize: 12),
           ),
         ),
@@ -90,26 +88,23 @@ class ScanCameraWidget extends StatelessWidget {
 
 class _CameraPreview extends StatelessWidget {
   const _CameraPreview({
-    required this.controller,
-    required this.isLoading,
-    required this.error,
-    required this.onRetry,
-    required this.source,
     required this.piCameraBaseUrl,
     required this.piCameraIndex,
+    required this.isPiOnline,
+    required this.isPiChecking,
+    required this.healthCheckIntervalSeconds,
+    required this.onRefreshPiStream,
   });
 
-  final CameraController? controller;
-  final bool isLoading;
-  final String? error;
-  final VoidCallback onRetry;
-  final LiveCameraSource source;
   final String? piCameraBaseUrl;
   final int piCameraIndex;
+  final bool isPiOnline;
+  final bool isPiChecking;
+  final int healthCheckIntervalSeconds;
+  final Future<void> Function() onRefreshPiStream;
 
   @override
   Widget build(BuildContext context) {
-    final activeController = controller;
     return AspectRatio(
       aspectRatio: 16 / 9,
       child: ClipRRect(
@@ -118,41 +113,19 @@ class _CameraPreview extends StatelessWidget {
           color: const Color(0xFF101010),
           child: Stack(
             children: [
-              if (source == LiveCameraSource.piServer)
-                Positioned.fill(
-                  child: _MjpegPreview(
-                    baseUrl: piCameraBaseUrl,
-                    cameraIndex: piCameraIndex,
-                  ),
-                )
-              else if (activeController?.value.isInitialized == true)
-                Positioned.fill(
-                  child: FittedBox(
-                    fit: BoxFit.cover,
-                    child: SizedBox(
-                      width: activeController!.value.previewSize!.height,
-                      height: activeController.value.previewSize!.width,
-                      child: CameraPreview(activeController),
-                    ),
-                  ),
-                )
-              else
-                _CameraPlaceholder(
-                  isLoading: isLoading,
-                  error: error,
-                  onRetry: onRetry,
-                ),
-              if (source == LiveCameraSource.phone &&
-                  activeController?.value.isInitialized == true)
-                const Positioned(
-                  left: 14,
-                  bottom: 14,
-                  child: _PreviewPill(
-                    label: 'LIVE',
-                    color: Color(0xFF20D46D),
-                    background: Color(0xB3186B3E),
-                  ),
-                ),
+              Positioned.fill(
+                child: isPiOnline
+                    ? _MjpegPreview(
+                        baseUrl: piCameraBaseUrl,
+                        cameraIndex: piCameraIndex,
+                        onRefreshPiStream: onRefreshPiStream,
+                      )
+                    : _PiOfflinePlaceholder(
+                        isChecking: isPiChecking,
+                        intervalSeconds: healthCheckIntervalSeconds,
+                        onCheckNow: onRefreshPiStream,
+                      ),
+              ),
               const Positioned(
                 right: 14,
                 bottom: 14,
@@ -170,76 +143,131 @@ class _CameraPreview extends StatelessWidget {
   }
 }
 
-class _CameraSourceSelector extends StatelessWidget {
-  const _CameraSourceSelector({
-    required this.source,
-    required this.onSourceChanged,
+class _PiConnectionStatus extends StatelessWidget {
+  const _PiConnectionStatus({
+    required this.isOnline,
+    required this.isChecking,
+    required this.health,
+    required this.intervalSeconds,
   });
 
-  final LiveCameraSource source;
-  final ValueChanged<LiveCameraSource> onSourceChanged;
+  final bool isOnline;
+  final bool isChecking;
+  final PiHealthData? health;
+  final int intervalSeconds;
 
   @override
   Widget build(BuildContext context) {
+    final healthData = health;
+    final isHealthy = isOnline && healthData?.status == 'healthy';
+    final color = isHealthy ? const Color(0xFF138A49) : const Color(0xFFB05A00);
+    final status = isOnline
+        ? 'BANTAI Pi connected · ${healthData?.status ?? 'unknown'}'
+        : isChecking
+        ? 'Searching for BANTAI Pi'
+        : 'BANTAI Pi unavailable';
+    final healthDetails = healthData == null
+        ? 'Healthcheck every $intervalSeconds seconds'
+        : [
+            healthData.dualCameras ? 'Dual cameras' : 'Single camera',
+            if (healthData.camerasRunning != null)
+              healthData.camerasRunning!
+                  ? 'cameras running'
+                  : 'cameras stopped',
+            '${healthData.pipelines} pipelines',
+            '${healthData.recorders} recorders',
+            'rolling ${healthData.rolling ? 'on' : 'off'}',
+            'check every ${intervalSeconds}s',
+          ].join(' · ');
+
     return Container(
-      height: 42,
-      padding: const EdgeInsets.all(3),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
       decoration: BoxDecoration(
-        color: const Color(0xFFE5E5EA),
+        color: isOnline ? const Color(0xFFE9F7EF) : const Color(0xFFFFF4E5),
         borderRadius: BorderRadius.circular(8),
       ),
       child: Row(
         children: [
-          _CameraSourceButton(
-            label: 'Phone',
-            selected: source == LiveCameraSource.phone,
-            onTap: () => onSourceChanged(LiveCameraSource.phone),
+          Icon(
+            isHealthy ? Icons.check_circle_outline : Icons.wifi_tethering_error,
+            color: color,
+            size: 18,
           ),
-          _CameraSourceButton(
-            label: 'BANTAI Pi',
-            selected: source == LiveCameraSource.piServer,
-            onTap: () => onSourceChanged(LiveCameraSource.piServer),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  status,
+                  style: TextStyle(
+                    color: color,
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  healthDetails,
+                  style: TextStyle(color: color, fontSize: 11),
+                ),
+              ],
+            ),
           ),
+          if (isChecking)
+            SizedBox(
+              width: 15,
+              height: 15,
+              child: CircularProgressIndicator(strokeWidth: 2, color: color),
+            ),
         ],
       ),
     );
   }
 }
 
-class _CameraSourceButton extends StatelessWidget {
-  const _CameraSourceButton({
-    required this.label,
-    required this.selected,
-    required this.onTap,
+class _PiOfflinePlaceholder extends StatelessWidget {
+  const _PiOfflinePlaceholder({
+    required this.isChecking,
+    required this.intervalSeconds,
+    required this.onCheckNow,
   });
 
-  final String label;
-  final bool selected;
-  final VoidCallback onTap;
+  final bool isChecking;
+  final int intervalSeconds;
+  final Future<void> Function() onCheckNow;
 
   @override
   Widget build(BuildContext context) {
-    return Expanded(
-      child: GestureDetector(
-        onTap: onTap,
-        child: DecoratedBox(
-          decoration: BoxDecoration(
-            color: selected ? Colors.white : Colors.transparent,
-            borderRadius: BorderRadius.circular(6),
-            boxShadow: selected
-                ? const [BoxShadow(color: Color(0x18000000), blurRadius: 2)]
-                : null,
-          ),
-          child: Center(
-            child: Text(
-              label,
-              style: TextStyle(
-                color: selected ? Colors.black : const Color(0xFF7E7F86),
-                fontSize: 14,
-                fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
-              ),
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            const Icon(
+              Icons.videocam_off_outlined,
+              color: Color(0xFF98999D),
+              size: 36,
             ),
-          ),
+            const SizedBox(height: 10),
+            Text(
+              isChecking
+                  ? 'Checking for the BANTAI Pi...'
+                  : 'No BANTAI Pi found. Retrying every $intervalSeconds seconds.',
+              textAlign: TextAlign.center,
+              style: const TextStyle(color: Color(0xFFD5D5D8), fontSize: 13),
+            ),
+            const SizedBox(height: 12),
+            OutlinedButton(
+              onPressed: isChecking ? null : onCheckNow,
+              style: OutlinedButton.styleFrom(
+                foregroundColor: const Color(0xFF20D46D),
+                side: const BorderSide(color: Color(0xFF20D46D)),
+              ),
+              child: const Text('Check now'),
+            ),
+          ],
         ),
       ),
     );
@@ -290,10 +318,15 @@ class _PiCameraSelector extends StatelessWidget {
 }
 
 class _MjpegPreview extends StatefulWidget {
-  const _MjpegPreview({required this.baseUrl, required this.cameraIndex});
+  const _MjpegPreview({
+    required this.baseUrl,
+    required this.cameraIndex,
+    required this.onRefreshPiStream,
+  });
 
   final String? baseUrl;
   final int cameraIndex;
+  final Future<void> Function() onRefreshPiStream;
 
   @override
   State<_MjpegPreview> createState() => _MjpegPreviewState();
@@ -343,13 +376,13 @@ class _MjpegPreviewState extends State<_MjpegPreview> {
     }
 
     final prefix = uri.path.replaceFirst(RegExp(r'/+$'), '');
-    return uri
-        .replace(
-          path: '$prefix/stream/mjpeg/${widget.cameraIndex}',
-          query: '',
-          fragment: '',
-        )
-        .toString();
+    return Uri(
+      scheme: uri.scheme,
+      userInfo: uri.userInfo,
+      host: uri.host,
+      port: uri.hasPort ? uri.port : null,
+      path: '$prefix/stream/mjpeg/${widget.cameraIndex}',
+    ).toString();
   }
 
   void _connect() {
@@ -369,6 +402,11 @@ class _MjpegPreviewState extends State<_MjpegPreview> {
       _frame = null;
     });
     unawaited(_readStream(url, connectionId));
+  }
+
+  Future<void> _refreshAndConnect() async {
+    await widget.onRefreshPiStream();
+    if (mounted) _connect();
   }
 
   Future<void> _readStream(String url, int connectionId) async {
@@ -502,57 +540,7 @@ class _MjpegPreviewState extends State<_MjpegPreview> {
               ),
               const SizedBox(height: 12),
               OutlinedButton(
-                onPressed: _connect,
-                style: OutlinedButton.styleFrom(
-                  foregroundColor: const Color(0xFF20D46D),
-                  side: const BorderSide(color: Color(0xFF20D46D)),
-                ),
-                child: const Text('Try again'),
-              ),
-            ],
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _CameraPlaceholder extends StatelessWidget {
-  const _CameraPlaceholder({
-    required this.isLoading,
-    required this.error,
-    required this.onRetry,
-  });
-
-  final bool isLoading;
-  final String? error;
-  final VoidCallback onRetry;
-
-  @override
-  Widget build(BuildContext context) {
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            if (isLoading)
-              const CircularProgressIndicator(color: Color(0xFF20D46D))
-            else ...[
-              const Icon(
-                Icons.videocam_off_outlined,
-                color: Color(0xFF98999D),
-                size: 36,
-              ),
-              const SizedBox(height: 10),
-              Text(
-                error ?? 'Camera is not ready.',
-                textAlign: TextAlign.center,
-                style: const TextStyle(color: Color(0xFFD5D5D8), fontSize: 13),
-              ),
-              const SizedBox(height: 12),
-              OutlinedButton(
-                onPressed: onRetry,
+                onPressed: _refreshAndConnect,
                 style: OutlinedButton.styleFrom(
                   foregroundColor: const Color(0xFF20D46D),
                   side: const BorderSide(color: Color(0xFF20D46D)),

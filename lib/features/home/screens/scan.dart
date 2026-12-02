@@ -20,7 +20,6 @@ class ScanPage extends StatefulWidget {
 class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
   late final ScanController _controller;
   late final bool _ownsController;
-  LiveCameraSource _cameraSource = LiveCameraSource.phone;
   int _piCameraIndex = 0;
 
   @override
@@ -30,12 +29,13 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
     _controller = widget.controller ?? ScanController();
     _ownsController = widget.controller == null;
     _controller.addListener(_refresh);
-    unawaited(_controller.refreshPiStream());
+    _controller.startPiHealthChecks();
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _controller.stopPiHealthChecks();
     _controller.removeListener(_refresh);
     if (_ownsController) {
       _controller.dispose();
@@ -45,24 +45,10 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
 
   void _refresh() => setState(() {});
 
-  void _selectCameraSource(LiveCameraSource source) {
-    if (_cameraSource == source) return;
-    setState(() => _cameraSource = source);
-    if (source == LiveCameraSource.phone) {
-      unawaited(_controller.initializeCamera());
-    } else {
-      unawaited(_controller.pauseCamera());
-    }
-  }
-
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed &&
-        _cameraSource == LiveCameraSource.phone) {
-      unawaited(_controller.initializeCamera());
-    } else if (state == AppLifecycleState.inactive ||
-        state == AppLifecycleState.paused) {
-      unawaited(_controller.pauseCamera());
+    if (state == AppLifecycleState.resumed) {
+      unawaited(_controller.refreshPiStream());
     }
   }
 
@@ -90,16 +76,18 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
                   const SizedBox(height: 20),
                   if (_controller.mode == ScanMode.camera) ...[
                     ScanCameraWidget(
-                      cameraController: _controller.cameraController,
-                      isCameraLoading: _controller.isCameraLoading,
-                      cameraError: _controller.cameraError,
-                      onRetryCamera: _controller.initializeCamera,
-                      source: _cameraSource,
-                      onSourceChanged: _selectCameraSource,
-                      piCameraBaseUrl: NetworkSettings.piCameraBaseUrl,
+                      piCameraBaseUrl:
+                          _controller.piStreamUrl ??
+                          NetworkSettings.piCameraBaseUrl,
                       piCameraIndex: _piCameraIndex,
+                      isPiOnline: _controller.isPiOnline,
+                      isPiChecking: _controller.isPiChecking,
+                      piHealth: _controller.piHealth,
+                      healthCheckIntervalSeconds:
+                          ScanController.piHealthCheckInterval.inSeconds,
                       onPiCameraChanged: (index) =>
                           setState(() => _piCameraIndex = index),
+                      onRefreshPiStream: _controller.refreshPiStream,
                       isDownloading: _controller.isDownloading,
                       onDownloadClip: _controller.downloadBufferedClip,
                     ),

@@ -5,9 +5,9 @@ class NetworkSettings {
 
   static String get baseUrl => _required('API_BASE_URL');
 
-  static String? get piCameraBaseUrl {
+  static String get piCameraBaseUrl {
     final value = dotenv.env['PI_CAMERA_BASE_URL']?.trim();
-    return value == null || value.isEmpty ? null : value;
+    return value == null || value.isEmpty ? raspberryBaseUrl : value;
   }
 
   static Duration get requestTimeout => Duration(
@@ -20,15 +20,19 @@ class NetworkSettings {
       return 'http://bantai.local:8000';
     }
 
-    final uri = Uri.tryParse(configured);
-    if (uri == null || !uri.hasScheme || uri.host.isEmpty) {
-      return 'http://bantai.local:8000';
-    }
+    return normalizeBaseUrl(configured) ?? 'http://bantai.local:8000';
+  }
 
-    return uri
-        .replace(path: '', query: '', fragment: '')
-        .toString()
-        .replaceFirst(RegExp(r'/$'), '');
+  static String? normalizeBaseUrl(String value) {
+    final uri = Uri.tryParse(value);
+    if (uri == null || !uri.hasScheme || uri.host.isEmpty) return null;
+
+    return Uri(
+      scheme: uri.scheme,
+      userInfo: uri.userInfo,
+      host: uri.host,
+      port: uri.hasPort ? uri.port : null,
+    ).toString();
   }
 
   static String get commsSocketBaseUrl {
