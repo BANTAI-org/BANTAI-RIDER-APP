@@ -1,6 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:bantai_rider_app/features/home/models/pi_health_data.dart';
+import 'package:bantai_rider_app/domain/entities/pi_health_data.dart';
 
 void main() {
   test('parses the Pi server health payload', () {
