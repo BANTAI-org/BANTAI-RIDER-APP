@@ -42,35 +42,34 @@ class _CommsPageState extends State<CommsPage> {
     return Scaffold(
       backgroundColor: const Color(0xFFF5F5FA),
       body: SafeArea(
-        child: CustomScrollView(
-          physics: const AlwaysScrollableScrollPhysics(),
-          slivers: [
-            SliverPadding(
-              padding: const EdgeInsets.fromLTRB(18, 16, 18, 32),
-              sliver: SliverList(
-                delegate: SliverChildListDelegate([
-                  const CommsHeader(),
-                  const SizedBox(height: 18),
-                  CommsModeSwitcher(
-                    mode: _controller.mode,
-                    onModeSelected: _controller.selectMode,
-                  ),
-                  const SizedBox(height: 10),
-                  AnimatedSwitcher(
-                    duration: const Duration(milliseconds: 220),
-                    child: _controller.mode == CommsMode.nearbyMap
-                        ? CommsMapPanel(
-                            key: const ValueKey(CommsMode.nearbyMap),
-                            controller: _controller,
-                          )
-                        : const CommsChatPanel(
-                            key: ValueKey(CommsMode.radioChat),
-                          ),
-                  ),
-                ]),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(18, 16, 18, 12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const CommsHeader(),
+              const SizedBox(height: 18),
+              CommsModeSwitcher(
+                mode: _controller.mode,
+                onModeSelected: _controller.selectMode,
               ),
-            ),
-          ],
+              const SizedBox(height: 10),
+              Expanded(
+                child: AnimatedSwitcher(
+                  duration: const Duration(milliseconds: 220),
+                  child: _controller.mode == CommsMode.nearbyMap
+                      ? CommsMapPanel(
+                          key: const ValueKey(CommsMode.nearbyMap),
+                          controller: _controller,
+                        )
+                      : const SingleChildScrollView(
+                          key: ValueKey(CommsMode.radioChat),
+                          child: CommsChatPanel(),
+                        ),
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );

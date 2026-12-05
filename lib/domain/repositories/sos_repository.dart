@@ -1,4 +1,5 @@
 import '../entities/incident_sos.dart';
+import '../entities/ride_distance_snapshot.dart';
 
 abstract class SosRepository {
   Future<String> createManualSos({
@@ -10,6 +11,14 @@ abstract class SosRepository {
   });
 
   Future<Map<String, dynamic>> getShiftStatus();
+
+  Future<RideDistanceSnapshot> getDistanceTelemetry();
+
+  Future<void> updateDriverLocation({
+    required double latitude,
+    required double longitude,
+    double? accuracyMeters,
+  });
 
   Future<void> changeDuty({
     required String dutyStatus,

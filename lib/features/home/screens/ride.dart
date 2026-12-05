@@ -6,15 +6,17 @@ import '../../../core/network/api_client.dart';
 import '../../../data/datasources/rider_remote_data_source.dart';
 import '../../../data/repositories/sos_repository_impl.dart';
 import '../controllers/ride_controller.dart';
+import '../controllers/scan_controller.dart';
 import '../widgets/live_sos_widget.dart';
 import '../widgets/live_telemetry_widget.dart';
 import '../widgets/nearby_drivers_widget.dart';
 import '../widgets/ride_session_widget.dart';
 
 class RidePage extends StatefulWidget {
-  const RidePage({super.key, this._controller});
+  const RidePage({super.key, this._controller, this.scanController});
 
   final RideController? _controller;
+  final ScanController? scanController;
 
   @override
   State<RidePage> createState() => _RidePageState();
@@ -23,6 +25,8 @@ class RidePage extends StatefulWidget {
 class _RidePageState extends State<RidePage> {
   late final RideController _controller;
   late final bool _ownsController;
+  late final ScanController _scanController;
+  late final bool _ownsScanController;
 
   @override
   void initState() {
@@ -31,33 +35,57 @@ class _RidePageState extends State<RidePage> {
         widget._controller ??
         RideController(SosRepositoryImpl(RiderRemoteDataSource(ApiClient())));
     _ownsController = widget._controller == null;
+    _scanController = widget.scanController ?? ScanController();
+    _ownsScanController = widget.scanController == null;
     _controller.addListener(_refresh);
+    _scanController.addListener(_refresh);
+    if (_ownsScanController) _scanController.startPiHealthChecks();
     unawaited(_controller.loadRideDashboard());
   }
 
   @override
   void dispose() {
     _controller.removeListener(_refresh);
+    _scanController.removeListener(_refresh);
     if (_ownsController) {
       _controller.dispose();
     }
+    if (_ownsScanController) _scanController.dispose();
     super.dispose();
   }
 
   void _refresh() => setState(() {});
 
   Widget _buildTelemetry() {
-    final hasData =
-        _controller.sessionDuration.isNotEmpty ||
-        _controller.distanceTravelled.isNotEmpty ||
-        _controller.clipsRecorded.isNotEmpty;
-    if (!hasData) {
-      return const _EmptyStateCard(message: 'No telemetry data available');
+    if (!_controller.isSessionLive) {
+      return const _EmptyStateCard(
+        message: 'Start a session to see live duration and distance.',
+      );
     }
-    return LiveTelemetryWidget(
-      duration: _controller.sessionDuration,
-      distance: _controller.distanceTravelled,
-      clips: _controller.clipsRecorded,
+
+    final hasSessionStats =
+        _controller.sessionDuration.isNotEmpty ||
+        _controller.distanceTravelled.isNotEmpty;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        LiveTelemetryWidget(
+          duration: _controller.sessionDuration.isEmpty
+              ? '—'
+              : _controller.sessionDuration,
+          distance: _controller.distanceTravelled.isEmpty
+              ? '—'
+              : _controller.distanceTravelled,
+          clips: '—',
+        ),
+        const SizedBox(height: 8),
+        _AvailabilityNote(
+          message: _controller.telemetryError ??
+              (hasSessionStats
+                  ? 'Session clip totals are not available from the Pi yet.'
+                  : 'Waiting for the first GPS update. Session clip totals are not available yet.'),
+        ),
+      ],
     );
   }
 
@@ -68,7 +96,9 @@ class _RidePageState extends State<RidePage> {
         _controller.nearestRider.isNotEmpty ||
         _controller.nearbyService.isNotEmpty;
     if (!hasData) {
-      return const _EmptyStateCard(message: 'No nearby help requests');
+      return const _EmptyStateCard(
+        message: 'Nearby rider activity isn’t available yet.',
+      );
     }
     return NearbyHelpCard(
       count: _controller.nearbyHelpCount,
@@ -84,7 +114,7 @@ class _RidePageState extends State<RidePage> {
       backgroundColor: const Color(0xFFF5F5FA),
       body: SafeArea(
         child: RefreshIndicator(
-          onRefresh: _controller.refreshTelemetry,
+          onRefresh: _controller.refreshDashboard,
           color: const Color(0xFFE60012),
           child: CustomScrollView(
             physics: const AlwaysScrollableScrollPhysics(),
@@ -95,10 +125,28 @@ class _RidePageState extends State<RidePage> {
                   delegate: SliverChildListDelegate([
                     const _RideTitle(),
                     const SizedBox(height: 20),
+                    if (_controller.isLoading)
+                      const Padding(
+                        padding: EdgeInsets.only(bottom: 12),
+                        child: LinearProgressIndicator(
+                          color: Color(0xFFE60012),
+                          backgroundColor: Color(0x1AE60012),
+                        ),
+                      ),
+                    if (_controller.dashboardError != null) ...[
+                      _DashboardErrorCard(
+                        message: _controller.dashboardError!,
+                        onRetry: _controller.refreshDashboard,
+                      ),
+                      const SizedBox(height: 12),
+                    ],
                     LiveSosWidget(
                       isSosActive: _controller.isSosActive,
                       isSosSending: _controller.isSosSending,
                       sosError: _controller.sosError,
+                      isPiChecking: _scanController.isPiChecking,
+                      piHealth: _scanController.piHealth,
+                      isPiOnline: _scanController.isPiOnline,
                       onManualSos: _controller.isSosActive
                           ? _controller.clearManualSos
                           : _controller.triggerManualSos,
@@ -114,11 +162,67 @@ class _RidePageState extends State<RidePage> {
                     _buildNearbyHelp(),
                     const SizedBox(height: 20),
                     const _TodayLabel(),
+                    const SizedBox(height: 9),
+                    const _EmptyStateCard(
+                      message: 'Ride history isn’t available yet.',
+                    ),
                   ]),
                 ),
               ),
             ],
           ),
+        ),
+      ),
+    );
+  }
+}
+
+class _AvailabilityNote extends StatelessWidget {
+  const _AvailabilityNote({required this.message});
+
+  final String message;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(left: 12),
+      child: Text(
+        message,
+        style: const TextStyle(color: Color(0xFF85858B), fontSize: 12),
+      ),
+    );
+  }
+}
+
+class _DashboardErrorCard extends StatelessWidget {
+  const _DashboardErrorCard({required this.message, required this.onRetry});
+
+  final String message;
+  final Future<void> Function() onRetry;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: const Color(0xFFFFF1F1),
+      borderRadius: BorderRadius.circular(14),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        child: Row(
+          children: [
+            const Icon(Icons.error_outline, color: Color(0xFFE60012), size: 20),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                message,
+                style: const TextStyle(
+                  color: Color(0xFF8F1019),
+                  fontSize: 12,
+                  height: 1.3,
+                ),
+              ),
+            ),
+            TextButton(onPressed: () => onRetry(), child: const Text('Retry')),
+          ],
         ),
       ),
     );

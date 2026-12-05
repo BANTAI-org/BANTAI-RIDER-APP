@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
+import 'package:geolocator/geolocator.dart';
 
 import '../../../core/network/api_client.dart';
 import '../../../data/services/location_service.dart';
@@ -15,13 +16,25 @@ class RideController extends ChangeNotifier {
   final LocationService _locationService;
 
   bool _isLoading = false;
+  String? _dashboardError;
   bool _isSosActive = false;
   bool _isSosSending = false;
   String? _sosError;
   bool _isSessionLive = false;
+  bool _hasSessionCountdown = false;
   Duration _sessionRemaining = Duration.zero;
   Timer? _sessionTimer;
+  Timer? _telemetryTimer;
+  StreamSubscription<Position>? _positionSubscription;
+  Future<void> _locationUpdateQueue = Future<void>.value();
+  DateTime? _sessionStartedAt;
+  int? _sessionDistanceMeters;
+  String? _telemetryError;
+  String? _locationError;
+  bool _isDisposed = false;
   Duration _selectedDuration = Duration.zero;
+
+  static const _telemetryRefreshInterval = Duration(seconds: 15);
 
   Duration get selectedDuration => _selectedDuration;
 
@@ -32,11 +45,14 @@ class RideController extends ChangeNotifier {
   }
 
   bool get isLoading => _isLoading;
+  String? get dashboardError => _dashboardError;
+  String? get telemetryError => _locationError ?? _telemetryError;
   bool get isSosActive => _isSosActive;
   bool get isSosSending => _isSosSending;
   String? get sosError => _sosError;
   bool get isSessionLive => _isSessionLive;
   String get sessionCountdown {
+    if (!_hasSessionCountdown) return 'No end time set';
     final hours = _sessionRemaining.inHours.toString().padLeft(2, '0');
     final minutes = (_sessionRemaining.inMinutes % 60).toString().padLeft(
       2,
@@ -49,8 +65,26 @@ class RideController extends ChangeNotifier {
     return '$hours:$minutes:$seconds';
   }
 
-  String get sessionDuration => '';
-  String get distanceTravelled => '';
+  String get sessionDuration {
+    final startedAt = _sessionStartedAt;
+    if (!_isSessionLive || startedAt == null) return '';
+
+    final elapsedSeconds = DateTime.now().difference(startedAt).inSeconds;
+    final elapsed = elapsedSeconds < 0 ? 0 : elapsedSeconds;
+    final hours = (elapsed ~/ 3600).toString().padLeft(2, '0');
+    final minutes = ((elapsed % 3600) ~/ 60).toString().padLeft(2, '0');
+    final seconds = (elapsed % 60).toString().padLeft(2, '0');
+    return '$hours:$minutes:$seconds';
+  }
+
+  String get distanceTravelled {
+    final distanceMeters = _sessionDistanceMeters;
+    if (!_isSessionLive || distanceMeters == null) return '';
+    return distanceMeters < 1000
+        ? '$distanceMeters m'
+        : '${(distanceMeters / 1000).toStringAsFixed(2)} km';
+  }
+
   String get clipsRecorded => '';
   String get nearbyHelpCount => '';
   String get nearbyHelpDistance => '';
@@ -58,32 +92,132 @@ class RideController extends ChangeNotifier {
   String get nearbyService => '';
 
   Future<void> loadRideDashboard() async {
+    _dashboardError = null;
     _setLoading(true);
     try {
       final shift = await _sosRepository.getShiftStatus();
-      final isOnDuty = shift['duty_status'] == 'on_duty';
+      final isOnDuty =
+          shift['on_duty'] == true || shift['duty_status'] == 'on_duty';
       final remainingSeconds = (shift['remaining_seconds'] as num?)?.toInt();
       _isSessionLive = isOnDuty && (remainingSeconds == null || remainingSeconds > 0);
+      _hasSessionCountdown = remainingSeconds != null;
       _sessionRemaining = remainingSeconds != null && remainingSeconds > 0
           ? Duration(seconds: remainingSeconds)
           : Duration.zero;
       if (_isSessionLive) {
         _startSessionTimer();
+        _startSessionTelemetry();
+        await _refreshTelemetry();
+      } else {
+        _sessionTimer?.cancel();
+        _stopSessionTelemetry();
       }
     } on ApiException catch (error) {
-      _sosError = 'Could not load ride status (${error.statusCode}): ${error.message}';
+      _dashboardError =
+          'Could not load ride status (${error.statusCode}): ${error.message}';
+    } catch (error) {
+      _dashboardError = 'Could not load ride status: $error';
     } finally {
       _setLoading(false);
     }
   }
 
-  Future<void> refreshTelemetry() async {
-    _setLoading(true);
+  Future<void> refreshDashboard() => loadRideDashboard();
+
+  void _startSessionTelemetry() {
+    _telemetryTimer ??= Timer.periodic(_telemetryRefreshInterval, (_) {
+      unawaited(_refreshTelemetry());
+    });
+    unawaited(_startLocationUpdates());
+  }
+
+  Future<void> _refreshTelemetry() async {
+    if (!_isSessionLive || _isDisposed) return;
+
     try {
-      // TODO(backend): Replace the local display values with telemetry data.
+      final snapshot = await _sosRepository.getDistanceTelemetry();
+      if (!_isSessionLive || _isDisposed) return;
+
+      final session = snapshot.isOnDuty ? snapshot.session : null;
+      _sessionStartedAt = session?.startedAt;
+      _sessionDistanceMeters = session?.distanceMeters;
+      _telemetryError = session == null
+          ? 'Waiting for GPS updates from this session.'
+          : null;
+    } on ApiException catch (error) {
+      _telemetryError =
+          'Could not load ride telemetry (${error.statusCode}): ${error.message}';
+    } catch (error) {
+      _telemetryError = 'Could not load ride telemetry: $error';
     } finally {
-      _setLoading(false);
+      if (!_isDisposed) notifyListeners();
     }
+  }
+
+  Future<void> _startLocationUpdates() async {
+    if (!_isSessionLive ||
+        _isDisposed ||
+        _positionSubscription != null) {
+      return;
+    }
+
+    try {
+      final position = await _locationService.currentPosition();
+      if (!_isSessionLive || _isDisposed) return;
+      if (position == null) {
+        _locationError =
+            'Enable location services and permissions to track ride distance.';
+        notifyListeners();
+        return;
+      }
+
+      _locationError = null;
+      _queueLocationUpdate(position);
+      _positionSubscription = _locationService.positionStream().listen(
+        _queueLocationUpdate,
+        onError: (Object error) {
+          if (_isDisposed || !_isSessionLive) return;
+          _locationError = 'GPS updates failed: $error';
+          notifyListeners();
+        },
+      );
+    } catch (error) {
+      if (_isDisposed || !_isSessionLive) return;
+      _locationError = 'Could not start GPS tracking: $error';
+      notifyListeners();
+    }
+  }
+
+  void _queueLocationUpdate(Position position) {
+    _locationUpdateQueue = _locationUpdateQueue.then((_) async {
+      if (!_isSessionLive || _isDisposed) return;
+      try {
+        await _sosRepository.updateDriverLocation(
+          latitude: position.latitude,
+          longitude: position.longitude,
+          accuracyMeters: position.accuracy,
+        );
+      } on ApiException catch (error) {
+        _locationError =
+            'Could not send GPS update (${error.statusCode}): ${error.message}';
+        if (!_isDisposed) notifyListeners();
+      } catch (error) {
+        _locationError = 'Could not send GPS update: $error';
+        if (!_isDisposed) notifyListeners();
+      }
+    });
+  }
+
+  void _stopSessionTelemetry() {
+    _telemetryTimer?.cancel();
+    _telemetryTimer = null;
+    final subscription = _positionSubscription;
+    _positionSubscription = null;
+    if (subscription != null) unawaited(subscription.cancel());
+    _sessionStartedAt = null;
+    _sessionDistanceMeters = null;
+    _telemetryError = null;
+    _locationError = null;
   }
 
   /// Sends a manual SOS incident report. Returns true if the server accepted it.
@@ -141,8 +275,11 @@ class RideController extends ChangeNotifier {
         shiftHours: selected.inHours + (selected.inMinutes % 60 == 0 ? 0 : 1),
       );
       _isSessionLive = true;
+      _hasSessionCountdown = true;
       _sessionRemaining = selected;
       _startSessionTimer();
+      _startSessionTelemetry();
+      await _refreshTelemetry();
     } on ApiException catch (error) {
       _sosError = 'Could not start session (${error.statusCode}): ${error.message}';
     } finally {
@@ -156,8 +293,10 @@ class RideController extends ChangeNotifier {
     try {
       await _sosRepository.changeDuty(dutyStatus: 'off_duty');
       _isSessionLive = false;
+      _hasSessionCountdown = false;
       _sessionRemaining = Duration.zero;
       _sessionTimer?.cancel();
+      _stopSessionTelemetry();
     } on ApiException catch (error) {
       _sosError = 'Could not end session (${error.statusCode}): ${error.message}';
     } finally {
@@ -167,12 +306,14 @@ class RideController extends ChangeNotifier {
 
   void _startSessionTimer() {
     _sessionTimer?.cancel();
-    if (!_isSessionLive) return;
+    if (!_isSessionLive || !_hasSessionCountdown) return;
 
     _sessionTimer = Timer.periodic(const Duration(seconds: 1), (_) {
       if (_sessionRemaining <= Duration.zero) {
         _sessionTimer?.cancel();
         _isSessionLive = false;
+        _hasSessionCountdown = false;
+        _stopSessionTelemetry();
       } else {
         _sessionRemaining -= const Duration(seconds: 1);
       }
@@ -182,7 +323,9 @@ class RideController extends ChangeNotifier {
 
   @override
   void dispose() {
+    _isDisposed = true;
     _sessionTimer?.cancel();
+    _stopSessionTelemetry();
     super.dispose();
   }
 

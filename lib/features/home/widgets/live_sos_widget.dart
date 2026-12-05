@@ -1,21 +1,52 @@
 import 'package:flutter/material.dart';
 
+import '../../../domain/entities/pi_health_data.dart';
+
 class LiveSosWidget extends StatelessWidget {
   const LiveSosWidget({
     super.key,
     required this.isSosActive,
     this.isSosSending = false,
     this.sosError,
+    this.isPiOnline = false,
+    this.isPiChecking = false,
+    this.piHealth,
     this.onManualSos,
   });
 
   final bool isSosActive;
   final bool isSosSending;
   final String? sosError;
+  final bool isPiOnline;
+  final bool isPiChecking;
+  final PiHealthData? piHealth;
   final VoidCallback? onManualSos;
 
   @override
   Widget build(BuildContext context) {
+    final isPiHealthy = isPiOnline && piHealth?.status == 'healthy';
+    final statusLabel = isPiChecking && !isPiOnline
+        ? 'CHECKING'
+        : isPiHealthy
+        ? 'CONNECTED'
+        : isPiOnline
+        ? 'DEGRADED'
+        : 'OFFLINE';
+    final statusColor = isPiHealthy
+        ? const Color(0xFF25A65A)
+        : isPiOnline
+        ? const Color(0xFFB05A00)
+        : const Color(0xFF85858B);
+    final statusMessage = isPiOnline
+        ? piHealth?.status == 'healthy'
+              ? piHealth!.rolling
+                    ? 'Reachable on the provisioned local network · rolling recording active.'
+                    : 'Reachable on the provisioned local network · rolling recording off.'
+              : 'The Pi responded with status ${piHealth?.status ?? 'unknown'}.'
+        : isPiChecking
+        ? 'Checking the Pi connection on the provisioned local network.'
+        : 'The Pi is not reachable on the provisioned local network.';
+
     return Material(
       color: Colors.white,
       borderRadius: BorderRadius.circular(18),
@@ -33,27 +64,34 @@ class LiveSosWidget extends StatelessWidget {
                   size: 22,
                 ),
                 const SizedBox(width: 14),
-                const Expanded(
+                Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Row(
                         children: [
-                          Text(
-                            'Auto-AI Crash Detection',
-                            style: TextStyle(
-                              fontSize: 13,
-                              fontWeight: FontWeight.w700,
+                          const Flexible(
+                            child: Text(
+                              'BANTAI Pi Connection',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w700,
+                              ),
                             ),
                           ),
-                          SizedBox(width: 6),
-                          _OnlineDot(),
+                          const SizedBox(width: 6),
+                          _PiStatusBadge(
+                            label: statusLabel,
+                            color: statusColor,
+                          ),
                         ],
                       ),
-                      SizedBox(height: 4),
+                      const SizedBox(height: 4),
                       Text(
-                        'ACTIVE - Pi 5 watching impact, tilt &\nsudden stop.',
-                        style: TextStyle(
+                        statusMessage,
+                        style: const TextStyle(
                           color: Color(0xFF8C8D93),
                           fontSize: 11,
                           height: 1.25,
@@ -88,7 +126,7 @@ class LiveSosWidget extends StatelessWidget {
                       ? 'Sending Manual SOS...'
                       : isSosActive
                       ? 'Cancel Manual SOS'
-                      : 'Hold for Manual SOS',
+                      : 'Send Manual SOS',
                 ),
                 style: ElevatedButton.styleFrom(
                   backgroundColor: const Color(0xFFFF3B38),
@@ -125,17 +163,28 @@ class LiveSosWidget extends StatelessWidget {
   }
 }
 
-class _OnlineDot extends StatelessWidget {
-  const _OnlineDot();
+class _PiStatusBadge extends StatelessWidget {
+  const _PiStatusBadge({required this.label, required this.color});
+
+  final String label;
+  final Color color;
 
   @override
   Widget build(BuildContext context) {
     return Container(
-      width: 6,
-      height: 6,
-      decoration: const BoxDecoration(
-        color: Color(0xFF25C66A),
-        shape: BoxShape.circle,
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Text(
+        label,
+        style: TextStyle(
+          color: color,
+          fontSize: 8,
+          fontWeight: FontWeight.w700,
+          letterSpacing: 0.3,
+        ),
       ),
     );
   }

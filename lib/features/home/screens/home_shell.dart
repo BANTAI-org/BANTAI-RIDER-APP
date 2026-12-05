@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../controllers/scan_controller.dart';
 import 'profile.dart';
 import '../widgets/floating_navigation_bar.dart';
 import 'comms.dart';
@@ -16,7 +17,20 @@ class HomeShell extends StatefulWidget {
 }
 
 class _HomeShellState extends State<HomeShell> {
+  late final ScanController _scanController;
   int _selectedIndex = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _scanController = ScanController();
+  }
+
+  @override
+  void dispose() {
+    _scanController.dispose();
+    super.dispose();
+  }
 
   void _selectDestination(int index) {
     setState(() => _selectedIndex = index);
@@ -34,12 +48,12 @@ class _HomeShellState extends State<HomeShell> {
         backgroundColor: const Color(0xFFF5F5FA),
         body: IndexedStack(
           index: _selectedIndex,
-          children: const [
-            RidePage(),
-            RescuePage(),
-            ScanPage(),
-            CommsPage(),
-            ProfilePage(),
+          children: [
+            RidePage(scanController: _scanController),
+            const RescuePage(),
+            ScanPage(controller: _scanController),
+            const CommsPage(),
+            const ProfilePage(),
           ],
         ),
         bottomNavigationBar: SafeArea(

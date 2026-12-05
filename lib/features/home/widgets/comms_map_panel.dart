@@ -18,7 +18,7 @@ const _kMuted = Color(0xFF858894);
 /// Shown until the first GPS fix arrives (Manila area, matches the design).
 const _kDefaultCenter = LatLng(14.5764, 121.0851);
 
-/// Zoom that fits the whole 3 km ring inside the 240 px tall map card.
+/// Zoom used for the 3 km coverage map.
 const double _kCoverageZoom = 12.3;
 
 /// Only for design testing: places pins for riders that have no coordinates.
@@ -39,17 +39,20 @@ class CommsMapPanel extends StatefulWidget {
 
 class _CommsMapPanelState extends State<CommsMapPanel> {
   GoogleMapController? _mapController;
+  late final DraggableScrollableController _incidentsSheetController;
   bool _hasCentered = false;
 
   @override
   void initState() {
     super.initState();
+    _incidentsSheetController = DraggableScrollableController();
     widget.controller.addListener(_handleControllerChanged);
   }
 
   @override
   void dispose() {
     widget.controller.removeListener(_handleControllerChanged);
+    _incidentsSheetController.dispose();
     super.dispose();
   }
 
@@ -122,6 +125,79 @@ class _CommsMapPanelState extends State<CommsMapPanel> {
     return null;
   }
 
+  Widget _buildIncidentsSheet(List<NearbyRider> riders, Widget? notice) {
+    return DraggableScrollableSheet(
+      initialChildSize: 0.4,
+      minChildSize: 0.18,
+      maxChildSize: 0.9,
+      builder: (context, scrollController) => Container(
+        decoration: BoxDecoration(
+          color: const Color(0xFFF5F5FA),
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withValues(alpha: 0.12),
+              blurRadius: 12,
+              offset: const Offset(0, -3),
+            ),
+          ],
+        ),
+        child: ListView(
+          controller: scrollController,
+          padding: const EdgeInsets.fromLTRB(12, 10, 12, 18),
+          children: [
+            Center(
+              child: Container(
+                width: 36,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: const Color(0xFFC9CBD2),
+                  borderRadius: BorderRadius.circular(4),
+                ),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(4, 14, 4, 2),
+              child: Row(
+                children: [
+                  const Expanded(
+                    child: Text(
+                      'Nearby incidents',
+                      style: TextStyle(
+                        color: Color(0xFF1A1A1A),
+                        fontSize: 16,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                  if (riders.isNotEmpty)
+                    Text(
+                      '${riders.length} nearby',
+                      style: const TextStyle(
+                        color: _kMuted,
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            if (notice != null)
+              Padding(padding: const EdgeInsets.only(top: 10), child: notice),
+            for (final rider in riders)
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: _NearbyRiderCard(
+                  rider: rider,
+                  onTap: () => _showRiderLocationModal(rider),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final c = widget.controller;
@@ -132,26 +208,20 @@ class _CommsMapPanelState extends State<CommsMapPanel> {
     final riders = c.nearbyRiders;
     final notice = _buildNotice(c, riders.isNotEmpty);
 
-    return Column(
+    return Stack(
+      fit: StackFit.expand,
       children: [
         _MapCard(
           controller: c,
           center: center,
+          incidentsSheetController: _incidentsSheetController,
           onMapCreated: (controller) {
             _mapController = controller;
             _hasCentered = c.position != null;
           },
           onRiderTap: _showRiderLocationModal,
         ),
-        const SizedBox(height: 10),
-        if (notice != null) ...[notice, const SizedBox(height: 7)],
-        for (final rider in riders) ...[
-          _NearbyRiderCard(
-            rider: rider,
-            onTap: () => _showRiderLocationModal(rider),
-          ),
-          const SizedBox(height: 7),
-        ],
+        _buildIncidentsSheet(riders, notice),
       ],
     );
   }
@@ -248,12 +318,14 @@ class _MapCard extends StatefulWidget {
   const _MapCard({
     required this.controller,
     required this.center,
+    required this.incidentsSheetController,
     required this.onMapCreated,
     required this.onRiderTap,
   });
 
   final CommsController controller;
   final LatLng center;
+  final DraggableScrollableController incidentsSheetController;
   final ValueChanged<GoogleMapController> onMapCreated;
   final ValueChanged<NearbyRider> onRiderTap;
 
@@ -468,8 +540,7 @@ class _MapCardState extends State<_MapCard> {
   Widget build(BuildContext context) {
     return ClipRRect(
       borderRadius: BorderRadius.circular(14),
-      child: SizedBox(
-        height: 240,
+      child: SizedBox.expand(
         child: !_assetsReady
             // Don't show the default Google style for a split second: wait
             // until our style and pins are ready.
@@ -490,38 +561,58 @@ class _MapCardState extends State<_MapCard> {
             : Stack(
                 children: [
                   // ---- Map layer (bottom) ----
-                  GoogleMap(
-                    initialCameraPosition: CameraPosition(
-                      target: widget.center,
-                      zoom: _kCoverageZoom,
-                    ),
-                    style: _mapStyle,
-                    minMaxZoomPreference: const MinMaxZoomPreference(10, 17),
-                    // Claim every touch that starts on the map so the parent
-                    // scroll view doesn't steal pan/pinch gestures.
-                    gestureRecognizers: <Factory<OneSequenceGestureRecognizer>>{
-                      Factory<OneSequenceGestureRecognizer>(
-                        () => EagerGestureRecognizer(),
+                  Positioned.fill(
+                    child: LayoutBuilder(
+                      builder: (context, constraints) => AnimatedBuilder(
+                        animation: widget.incidentsSheetController,
+                        builder: (context, _) {
+                          final sheetSize =
+                              widget.incidentsSheetController.isAttached
+                              ? widget.incidentsSheetController.size
+                              : 0.4;
+                          return GoogleMap(
+                            initialCameraPosition: CameraPosition(
+                              target: widget.center,
+                              zoom: _kCoverageZoom,
+                            ),
+                            padding: EdgeInsets.only(
+                              bottom: constraints.maxHeight * sheetSize,
+                            ),
+                            style: _mapStyle,
+                            minMaxZoomPreference: const MinMaxZoomPreference(
+                              10,
+                              17,
+                            ),
+                            // Keep gestures that start on the map with Google Maps.
+                            gestureRecognizers:
+                                <Factory<OneSequenceGestureRecognizer>>{
+                                  Factory<OneSequenceGestureRecognizer>(
+                                    () => EagerGestureRecognizer(),
+                                  ),
+                                },
+                            scrollGesturesEnabled: true,
+                            zoomGesturesEnabled: true,
+                            rotateGesturesEnabled: false,
+                            tiltGesturesEnabled: false,
+                            myLocationEnabled:
+                                false, // we draw our own green dot
+                            myLocationButtonEnabled: false,
+                            zoomControlsEnabled: false,
+                            compassEnabled: false,
+                            mapToolbarEnabled: false,
+                            trafficEnabled: false,
+                            buildingsEnabled: false,
+                            indoorViewEnabled: false,
+                            circles: _buildCircles(),
+                            markers: _buildMarkers(),
+                            onMapCreated: (mc) {
+                              _mapController = mc;
+                              widget.onMapCreated(mc);
+                            },
+                          );
+                        },
                       ),
-                    },
-                    scrollGesturesEnabled: true,
-                    zoomGesturesEnabled: true,
-                    rotateGesturesEnabled: false,
-                    tiltGesturesEnabled: false,
-                    myLocationEnabled: false, // we draw our own green dot
-                    myLocationButtonEnabled: false,
-                    zoomControlsEnabled: false,
-                    compassEnabled: false,
-                    mapToolbarEnabled: false,
-                    trafficEnabled: false,
-                    buildingsEnabled: false,
-                    indoorViewEnabled: false,
-                    circles: _buildCircles(),
-                    markers: _buildMarkers(),
-                    onMapCreated: (mc) {
-                      _mapController = mc;
-                      widget.onMapCreated(mc);
-                    },
+                    ),
                   ),
 
                   // ---- Info boxes layered ABOVE the map ----
@@ -553,11 +644,10 @@ class _MapCardState extends State<_MapCard> {
                     ),
                   ),
 
-                  // "Within 3 km of you" pill. It sits ABOVE the Google logo
-                  // (bottom left), which stays visible as the terms require.
+                  // Keep the radius label in the visible part of the map.
                   Positioned(
                     left: 12,
-                    bottom: 38,
+                    top: 54,
                     child: Container(
                       padding: const EdgeInsets.symmetric(
                         horizontal: 12,
@@ -578,7 +668,7 @@ class _MapCardState extends State<_MapCard> {
                   // Locate button: red circle, white crosshair (bottom right)
                   Positioned(
                     right: 12,
-                    bottom: 12,
+                    top: 92,
                     child: Container(
                       width: 36,
                       height: 36,

@@ -66,9 +66,14 @@ class RideSessionWidget extends StatelessWidget {
                   ],
                 ),
               ),
-              const _StatusPill(icon: Icons.wifi, label: 'WS'),
-              const SizedBox(width: 6),
-              const _StatusPill(icon: Icons.location_on, label: 'GPS'),
+              const Tooltip(
+                message: 'GPS updates provide distance while your session is live.',
+                child: Icon(
+                  Icons.info_outline,
+                  color: Color(0xFF95969C),
+                  size: 20,
+                ),
+              ),
             ],
           ),
         ),
@@ -705,41 +710,6 @@ class _PowerBadge extends StatelessWidget {
         Icons.power_settings_new,
         color: Colors.white,
         size: 27,
-      ),
-    );
-  }
-}
-
-class _StatusPill extends StatelessWidget {
-  const _StatusPill({required this.icon, required this.label});
-
-  final IconData icon;
-  final String label;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 10),
-      decoration: BoxDecoration(
-        color: const Color(0xFFB4F2C0),
-        borderRadius: BorderRadius.circular(18),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          const Icon(Icons.circle, color: Color(0xFF25C66A), size: 7),
-          const SizedBox(width: 4),
-          Icon(icon, color: const Color(0xFF32B953), size: 17),
-          const SizedBox(width: 3),
-          Text(
-            label,
-            style: const TextStyle(
-              color: Color(0xFF398F4E),
-              fontSize: 12,
-              fontWeight: FontWeight.w700,
-            ),
-          ),
-        ],
       ),
     );
   }

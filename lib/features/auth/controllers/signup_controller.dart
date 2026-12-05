@@ -132,6 +132,19 @@ class SignupController extends ChangeNotifier {
       final draft = jsonDecode(encodedDraft);
       if (draft is! Map<String, dynamic>) return;
 
+      // Remove passwords left by older app versions before restoring the draft.
+      if (draft.containsKey('password') ||
+          draft.containsKey('confirmPassword')) {
+        await _storage.write(
+          key: _draftKey,
+          value: jsonEncode({
+            for (final entry in draft.entries)
+              if (entry.key != 'password' && entry.key != 'confirmPassword')
+                entry.key: entry.value,
+          }),
+        );
+      }
+
       for (final entry in _draftFields.entries) {
         final value = draft[entry.key];
         if (value is String) entry.value.text = value;
@@ -172,8 +185,6 @@ class SignupController extends ChangeNotifier {
     'mobile': mobileController,
     'address': addressController,
     'email': emailController,
-    'password': passwordController,
-    'confirmPassword': confirmPasswordController,
     'licenseNumber': licenseNumberController,
     'licenseExpiry': licenseExpiryController,
     'yearsRiding': yearsRidingController,

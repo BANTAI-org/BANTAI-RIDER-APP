@@ -115,13 +115,13 @@ class ScanController extends ChangeNotifier {
   Future<void> _preparePiStreamCandidates() async {
     final identity = _scannedPiIdentity;
     final candidates = <String>[
-      NetworkSettings.piCameraBaseUrl,
       if (_provisioningService.streamUrl?.trim().isNotEmpty == true)
         _provisioningService.streamUrl!.trim(),
       if (identity?.streamUrl?.trim().isNotEmpty == true)
         identity!.streamUrl!.trim(),
       if (identity?.streamHost?.trim().isNotEmpty == true)
         'http://${identity!.streamHost!.trim()}:${identity.streamPort ?? 8000}',
+      NetworkSettings.piCameraBaseUrl,
       NetworkSettings.raspberryBaseUrl,
       'http://192.168.4.1:8000',
       'http://192.168.43.1:8000',
@@ -138,7 +138,9 @@ class ScanController extends ChangeNotifier {
 
     _piStreamCandidates = uniqueCandidates;
     final currentUrl = _piStreamUrl;
-    if (currentUrl != null && uniqueCandidates.contains(currentUrl)) {
+    if (currentUrl != null &&
+        uniqueCandidates.isNotEmpty &&
+        currentUrl == uniqueCandidates.first) {
       final currentHealth = await _checkPiHealth(currentUrl);
       if (currentHealth != null) {
         _piStreamUrl = currentHealth.key;

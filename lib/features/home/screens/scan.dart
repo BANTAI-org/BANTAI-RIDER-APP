@@ -35,9 +35,9 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    _controller.stopPiHealthChecks();
     _controller.removeListener(_refresh);
     if (_ownsController) {
+      _controller.stopPiHealthChecks();
       _controller.dispose();
     }
     super.dispose();

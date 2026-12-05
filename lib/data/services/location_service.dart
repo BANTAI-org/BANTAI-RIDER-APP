@@ -26,4 +26,13 @@ class LocationService {
       return Geolocator.getLastKnownPosition();
     }
   }
+
+  Stream<Position> positionStream() {
+    return Geolocator.getPositionStream(
+      locationSettings: const LocationSettings(
+        accuracy: LocationAccuracy.high,
+        distanceFilter: 15,
+      ),
+    );
+  }
 }

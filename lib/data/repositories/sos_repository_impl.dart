@@ -1,4 +1,5 @@
 import '../../domain/entities/incident_sos.dart';
+import '../../domain/entities/ride_distance_snapshot.dart';
 import '../../domain/repositories/sos_repository.dart';
 import '../datasources/rider_remote_data_source.dart';
 
@@ -27,6 +28,24 @@ class SosRepositoryImpl implements SosRepository {
   @override
   Future<Map<String, dynamic>> getShiftStatus() {
     return _remoteDataSource.getShiftStatus();
+  }
+
+  @override
+  Future<RideDistanceSnapshot> getDistanceTelemetry() {
+    return _remoteDataSource.getDistanceTelemetry();
+  }
+
+  @override
+  Future<void> updateDriverLocation({
+    required double latitude,
+    required double longitude,
+    double? accuracyMeters,
+  }) {
+    return _remoteDataSource.updateDriverLocation(
+      latitude: latitude,
+      longitude: longitude,
+      accuracyMeters: accuracyMeters,
+    );
   }
 
   @override

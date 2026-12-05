@@ -86,4 +86,6 @@ class NetworkSettings {
 
   // Duty endpoints
   static const String changeDutyPath = '/drivers/duty';
+  static const String distanceTelemetryPath = '/drivers/telemetry/distance';
+  static const String driverLocationPath = '/location/driver';
 }
