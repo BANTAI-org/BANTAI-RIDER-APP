@@ -1,6 +1,7 @@
 import '../../core/network/api_client.dart';
 import '../../core/constants/network_settings.dart';
 import '../../domain/entities/incident_sos.dart';
+import '../../domain/entities/open_incident.dart';
 import '../../domain/entities/ride_distance_snapshot.dart';
 
 class RiderRemoteDataSource {
@@ -24,6 +25,26 @@ class RiderRemoteDataSource {
     return json['id'].toString();
   }
 
+  Future<List<OpenIncident>> getOpenIncidents() async {
+    final incidents = await _api.getList(NetworkSettings.openIncidentsPath);
+    return incidents
+        .map((incident) {
+          final id = incident['id'];
+          final status = incident['status'];
+          if (id is! String || status is! String) {
+            throw const FormatException(
+              'An open incident is missing its id or status.',
+            );
+          }
+          return OpenIncident(id: id, status: status);
+        })
+        .toList(growable: false);
+  }
+
+  Future<void> cancelIncident(String incidentId) async {
+    await _api.post(NetworkSettings.cancelIncidentPath(incidentId), {});
+  }
+
   Future<void> changeDuty({
     required String dutyStatus,
     int? shiftHours,
@@ -36,7 +57,7 @@ class RiderRemoteDataSource {
   }
 
   Future<Map<String, dynamic>> getShiftStatus() {
-    return _api.get('/shift');
+    return _api.get(NetworkSettings.shiftStatusPath);
   }
 
   Future<RideDistanceSnapshot> getDistanceTelemetry() async {

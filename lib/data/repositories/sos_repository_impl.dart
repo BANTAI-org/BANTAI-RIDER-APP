@@ -1,4 +1,5 @@
 import '../../domain/entities/incident_sos.dart';
+import '../../domain/entities/open_incident.dart';
 import '../../domain/entities/ride_distance_snapshot.dart';
 import '../../domain/repositories/sos_repository.dart';
 import '../datasources/rider_remote_data_source.dart';
@@ -23,6 +24,16 @@ class SosRepositoryImpl implements SosRepository {
       threatCategory: threatCategory,
       triggerSource: triggerSource,
     );
+  }
+
+  @override
+  Future<List<OpenIncident>> getOpenIncidents() {
+    return _remoteDataSource.getOpenIncidents();
+  }
+
+  @override
+  Future<void> cancelIncident(String incidentId) {
+    return _remoteDataSource.cancelIncident(incidentId);
   }
 
   @override

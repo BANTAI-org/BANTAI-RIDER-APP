@@ -1,4 +1,5 @@
 import '../entities/incident_sos.dart';
+import '../entities/open_incident.dart';
 import '../entities/ride_distance_snapshot.dart';
 
 abstract class SosRepository {
@@ -9,6 +10,10 @@ abstract class SosRepository {
     required ThreatCategory threatCategory,
     required TriggerSource triggerSource,
   });
+
+  Future<List<OpenIncident>> getOpenIncidents();
+
+  Future<void> cancelIncident(String incidentId);
 
   Future<Map<String, dynamic>> getShiftStatus();
 

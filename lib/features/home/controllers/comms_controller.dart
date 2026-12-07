@@ -418,11 +418,8 @@ class CommsController extends ChangeNotifier {
           .setAuth({'token': token})
           .build();
 
-      final gps = io.io('${NetworkSettings.commsSocketBaseUrl}/gps', options);
-      final incidents = io.io(
-        '${NetworkSettings.commsSocketBaseUrl}/incidents',
-        options,
-      );
+      final gps = io.io(NetworkSettings.gpsSocketUrl, options);
+      final incidents = io.io(NetworkSettings.incidentSocketUrl, options);
       _gpsSocket = gps;
       _incidentsSocket = incidents;
 

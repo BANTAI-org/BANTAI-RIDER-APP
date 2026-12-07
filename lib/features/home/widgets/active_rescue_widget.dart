@@ -60,25 +60,26 @@ class ActiveRescueWidget extends StatelessWidget {
         const SizedBox(height: 12),
         const RescueAnnouncementLog(),
         const SizedBox(height: 18),
-        SizedBox(
-          width: double.infinity,
-          child: OutlinedButton(
-            onPressed: controller.clearRescue,
-            style: OutlinedButton.styleFrom(
-              foregroundColor: const Color(0xFFFF3B38),
-              backgroundColor: Colors.white,
-              side: BorderSide.none,
-              padding: const EdgeInsets.symmetric(vertical: 17),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(16),
+        if (controller.canClearRescue)
+          SizedBox(
+            width: double.infinity,
+            child: OutlinedButton(
+              onPressed: controller.isLoading ? null : controller.clearRescue,
+              style: OutlinedButton.styleFrom(
+                foregroundColor: const Color(0xFFFF3B38),
+                backgroundColor: Colors.white,
+                side: BorderSide.none,
+                padding: const EdgeInsets.symmetric(vertical: 17),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(16),
+                ),
+              ),
+              child: const Text(
+                "I'm safe - stand down responders",
+                style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
               ),
             ),
-            child: const Text(
-              "I'm safe - stand down responders",
-              style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
-            ),
           ),
-        ),
       ],
     );
   }

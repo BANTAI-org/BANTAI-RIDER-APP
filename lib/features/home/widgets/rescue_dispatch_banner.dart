@@ -29,7 +29,7 @@ class RescueDispatchBanner extends StatelessWidget {
               Icon(Icons.headset_mic_rounded, color: Colors.white, size: 22),
               SizedBox(width: 10),
               Text(
-                'Auto voice beacon',
+                'Live incident status',
                 style: TextStyle(color: Colors.white, fontSize: 13),
               ),
               Spacer(),

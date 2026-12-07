@@ -4,6 +4,7 @@ import 'package:geolocator/geolocator.dart';
 import 'package:bantai_rider_app/core/network/api_client.dart';
 import 'package:bantai_rider_app/data/services/location_service.dart';
 import 'package:bantai_rider_app/domain/entities/incident_sos.dart';
+import 'package:bantai_rider_app/domain/entities/open_incident.dart';
 import 'package:bantai_rider_app/domain/entities/ride_distance_snapshot.dart';
 import 'package:bantai_rider_app/domain/repositories/sos_repository.dart';
 import 'package:bantai_rider_app/features/home/controllers/ride_controller.dart';
@@ -126,6 +127,9 @@ class _FakeSosRepository implements SosRepository {
   }) async => 'incident-id';
 
   @override
+  Future<void> cancelIncident(String incidentId) async {}
+
+  @override
   Future<void> changeDuty({required String dutyStatus, int? shiftHours}) async {
     lastDutyStatus = dutyStatus;
   }
@@ -135,6 +139,9 @@ class _FakeSosRepository implements SosRepository {
     distanceTelemetryRequests++;
     return distanceSnapshot;
   }
+
+  @override
+  Future<List<OpenIncident>> getOpenIncidents() async => const [];
 
   @override
   Future<Map<String, dynamic>> getShiftStatus() async {
