@@ -4,6 +4,7 @@ import 'dart:math';
 import 'package:cryptography/cryptography.dart';
 import 'package:flutter/foundation.dart';
 
+import '../../core/storage/auth_token_storage.dart';
 import 'ble_provisioning_client.dart';
 
 class PiIdentity {
@@ -102,6 +103,9 @@ enum ProvisioningStatus {
 }
 
 class ProvisioningService {
+  ProvisioningService({AuthTokenStorage? tokenStorage})
+    : _tokenStorage = tokenStorage ?? AuthTokenStorage();
+
   static final Uint8List _protocolPrefix = Uint8List.fromList([
     ...utf8.encode('BANTAI-PROVISION-v1'),
     0,
@@ -113,6 +117,7 @@ class ProvisioningService {
   final _aesGcm = AesGcm.with256bits();
   final _rng = Random.secure();
   final BleProvisioningClient _bleClient = BleProvisioningClient();
+  final AuthTokenStorage _tokenStorage;
 
   SimpleKeyPair? _clientKeyPair;
   Uint8List? _clientNonce;
@@ -333,8 +338,13 @@ class ProvisioningService {
     }
 
     try {
+      final userId = await _tokenStorage.readUserId();
+      if (userId == null || userId.trim().isEmpty) {
+        throw StateError('No signed-in user ID is available for provisioning.');
+      }
+
       final envelope = await _encrypt(
-        {'setup_token': setupToken},
+        {'setup_token': setupToken, 'user_id': userId.trim()},
         aad: hash,
         type: 'authorize',
       );

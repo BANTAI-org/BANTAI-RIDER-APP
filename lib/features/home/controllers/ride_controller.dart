@@ -5,15 +5,21 @@ import 'package:geolocator/geolocator.dart';
 
 import '../../../core/network/api_client.dart';
 import '../../../data/services/location_service.dart';
+import '../../../data/services/pi_recording_service.dart';
 import '../../../domain/entities/incident_sos.dart';
 import '../../../domain/repositories/sos_repository.dart';
 
 class RideController extends ChangeNotifier {
-  RideController(this._sosRepository, {LocationService? locationService})
-    : _locationService = locationService ?? LocationService();
+  RideController(
+    this._sosRepository, {
+    LocationService? locationService,
+    PiRecordingService? piRecordingService,
+  }) : _locationService = locationService ?? LocationService(),
+       _piRecordingService = piRecordingService ?? PiRecordingService();
 
   final SosRepository _sosRepository;
   final LocationService _locationService;
+  final PiRecordingService _piRecordingService;
 
   bool _isLoading = false;
   String? _dashboardError;
@@ -28,9 +34,16 @@ class RideController extends ChangeNotifier {
   StreamSubscription<Position>? _positionSubscription;
   Future<void> _locationUpdateQueue = Future<void>.value();
   DateTime? _sessionStartedAt;
+  DateTime? _lastPiLocationUpdateAt;
   int? _sessionDistanceMeters;
   String? _telemetryError;
   String? _locationError;
+  String? _recordingError;
+  String? _piLocationError;
+  String? _piTokenError;
+  bool _piRecordingStarted = false;
+  bool _piRecordingMayBeActive = false;
+  Future<void>? _piRecordingStartTask;
   bool _isDisposed = false;
   Duration _selectedDuration = Duration.zero;
 
@@ -47,6 +60,8 @@ class RideController extends ChangeNotifier {
   bool get isLoading => _isLoading;
   String? get dashboardError => _dashboardError;
   String? get telemetryError => _locationError ?? _telemetryError;
+  String? get recordingError =>
+      _piTokenError ?? _piLocationError ?? _recordingError;
   bool get isSosActive => _isSosActive;
   bool get isSosSending => _isSosSending;
   String? get sosError => _sosError;
@@ -99,7 +114,8 @@ class RideController extends ChangeNotifier {
       final isOnDuty =
           shift['on_duty'] == true || shift['duty_status'] == 'on_duty';
       final remainingSeconds = (shift['remaining_seconds'] as num?)?.toInt();
-      _isSessionLive = isOnDuty && (remainingSeconds == null || remainingSeconds > 0);
+      _isSessionLive =
+          isOnDuty && (remainingSeconds == null || remainingSeconds > 0);
       _hasSessionCountdown = remainingSeconds != null;
       _sessionRemaining = remainingSeconds != null && remainingSeconds > 0
           ? Duration(seconds: remainingSeconds)
@@ -107,10 +123,12 @@ class RideController extends ChangeNotifier {
       if (_isSessionLive) {
         _startSessionTimer();
         _startSessionTelemetry();
+        await _ensurePiRecording();
         await _refreshTelemetry();
       } else {
         _sessionTimer?.cancel();
         _stopSessionTelemetry();
+        await _stopPiRecording();
       }
     } on ApiException catch (error) {
       _dashboardError =
@@ -129,11 +147,13 @@ class RideController extends ChangeNotifier {
       unawaited(_refreshTelemetry());
     });
     unawaited(_startLocationUpdates());
+    unawaited(_ensurePiRecording());
   }
 
   Future<void> _refreshTelemetry() async {
     if (!_isSessionLive || _isDisposed) return;
 
+    await _ensurePiRecording();
     try {
       final snapshot = await _sosRepository.getDistanceTelemetry();
       if (!_isSessionLive || _isDisposed) return;
@@ -150,18 +170,30 @@ class RideController extends ChangeNotifier {
     } catch (error) {
       _telemetryError = 'Could not load ride telemetry: $error';
     } finally {
+      if (_isSessionLive && !_isDisposed) {
+        await _refreshPiSessionToken();
+      }
       if (!_isDisposed) notifyListeners();
     }
   }
 
+  Future<void> _refreshPiSessionToken() async {
+    try {
+      await _piRecordingService.refreshSessionToken();
+      _piTokenError = null;
+    } catch (error) {
+      _piTokenError = 'Could not refresh Pi session authentication: $error';
+    }
+  }
+
   Future<void> _startLocationUpdates() async {
-    if (!_isSessionLive ||
-        _isDisposed ||
-        _positionSubscription != null) {
+    if (!_isSessionLive || _isDisposed || _positionSubscription != null) {
       return;
     }
 
     try {
+      await _ensurePiRecording();
+      if (!_isSessionLive || _isDisposed) return;
       final position = await _locationService.currentPosition();
       if (!_isSessionLive || _isDisposed) return;
       if (position == null) {
@@ -205,7 +237,28 @@ class RideController extends ChangeNotifier {
         _locationError = 'Could not send GPS update: $error';
         if (!_isDisposed) notifyListeners();
       }
+      await _updatePiSessionLocation(position);
     });
+  }
+
+  Future<void> _updatePiSessionLocation(Position position) async {
+    final now = DateTime.now();
+    final lastUpdate = _lastPiLocationUpdateAt;
+    if (lastUpdate != null &&
+        now.difference(lastUpdate) < _telemetryRefreshInterval) {
+      return;
+    }
+    _lastPiLocationUpdateAt = now;
+    try {
+      await _piRecordingService.updateSessionLocation(
+        latitude: position.latitude,
+        longitude: position.longitude,
+      );
+      _piLocationError = null;
+    } catch (error) {
+      _piLocationError = 'Could not send GPS location to Pi: $error';
+      if (!_isDisposed) notifyListeners();
+    }
   }
 
   void _stopSessionTelemetry() {
@@ -216,6 +269,7 @@ class RideController extends ChangeNotifier {
     if (subscription != null) unawaited(subscription.cancel());
     _sessionStartedAt = null;
     _sessionDistanceMeters = null;
+    _lastPiLocationUpdateAt = null;
     _telemetryError = null;
     _locationError = null;
   }
@@ -281,7 +335,8 @@ class RideController extends ChangeNotifier {
       _startSessionTelemetry();
       await _refreshTelemetry();
     } on ApiException catch (error) {
-      _sosError = 'Could not start session (${error.statusCode}): ${error.message}';
+      _sosError =
+          'Could not start session (${error.statusCode}): ${error.message}';
     } finally {
       _setLoading(false);
     }
@@ -297,8 +352,10 @@ class RideController extends ChangeNotifier {
       _sessionRemaining = Duration.zero;
       _sessionTimer?.cancel();
       _stopSessionTelemetry();
+      await _stopPiRecording();
     } on ApiException catch (error) {
-      _sosError = 'Could not end session (${error.statusCode}): ${error.message}';
+      _sosError =
+          'Could not end session (${error.statusCode}): ${error.message}';
     } finally {
       _setLoading(false);
     }
@@ -314,6 +371,7 @@ class RideController extends ChangeNotifier {
         _isSessionLive = false;
         _hasSessionCountdown = false;
         _stopSessionTelemetry();
+        unawaited(_stopPiRecording());
       } else {
         _sessionRemaining -= const Duration(seconds: 1);
       }
@@ -326,7 +384,62 @@ class RideController extends ChangeNotifier {
     _isDisposed = true;
     _sessionTimer?.cancel();
     _stopSessionTelemetry();
+    _piRecordingService.dispose();
     super.dispose();
+  }
+
+  Future<void> _ensurePiRecording() async {
+    if (!_isSessionLive || _isDisposed || _piRecordingStarted) return;
+
+    final activeTask = _piRecordingStartTask;
+    if (activeTask != null) {
+      await activeTask;
+      return;
+    }
+
+    _piRecordingMayBeActive = true;
+    final task = _startPiRecording();
+    _piRecordingStartTask = task;
+    try {
+      await task;
+    } finally {
+      if (identical(_piRecordingStartTask, task)) {
+        _piRecordingStartTask = null;
+      }
+    }
+  }
+
+  Future<void> _startPiRecording() async {
+    try {
+      await _piRecordingService.startRecording();
+      _piRecordingStarted = true;
+      _recordingError = null;
+      _piLocationError = null;
+      _piTokenError = null;
+    } catch (error) {
+      _recordingError = 'Could not start Pi footage recording: $error';
+    } finally {
+      if (!_isDisposed) notifyListeners();
+    }
+  }
+
+  Future<void> _stopPiRecording() async {
+    final startTask = _piRecordingStartTask;
+    if (startTask != null) await startTask;
+    if (!_piRecordingMayBeActive || _isDisposed) return;
+
+    try {
+      await _piRecordingService.stopRecording();
+      _piRecordingStarted = false;
+      _piRecordingMayBeActive = false;
+      _recordingError = null;
+      _piLocationError = null;
+      _piTokenError = null;
+    } catch (error) {
+      _recordingError = 'Could not stop Pi footage recording: $error';
+    } finally {
+      if (!_isDisposed) notifyListeners();
+    }
   }
 
   void _setLoading(bool value) {

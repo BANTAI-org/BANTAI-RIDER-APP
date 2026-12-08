@@ -301,7 +301,8 @@ class ScanController extends ChangeNotifier {
       debugPrint('[BANTAI] startProvisioning: handshake=$handshakeSuccess');
 
       if (!handshakeSuccess) {
-        _pairingError = 'Authentication failed. Check your setup token.';
+        _pairingError =
+            'Authentication failed. Check your sign-in and setup token.';
         _provisioningStep = ProvisioningStep.error;
         notifyListeners();
         await _provisioningService.disconnect();

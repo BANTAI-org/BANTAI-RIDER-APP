@@ -503,7 +503,6 @@ class _MapCardState extends State<_MapCard> {
     );
   }
 
-  /// Small status chip (top left): Live / Connecting… / Offline.
   Widget _buildLiveChip() {
     final (color, label) = switch (widget.controller.connectionState) {
       CommsConnectionState.connected => (_kGreen, 'Live'),
@@ -542,8 +541,6 @@ class _MapCardState extends State<_MapCard> {
       borderRadius: BorderRadius.circular(14),
       child: SizedBox.expand(
         child: !_assetsReady
-            // Don't show the default Google style for a split second: wait
-            // until our style and pins are ready.
             ? Container(
                 color: const Color(0xFFECEEF1),
                 alignment: Alignment.center,
@@ -560,7 +557,6 @@ class _MapCardState extends State<_MapCard> {
               )
             : Stack(
                 children: [
-                  // ---- Map layer (bottom) ----
                   Positioned.fill(
                     child: LayoutBuilder(
                       builder: (context, constraints) => AnimatedBuilder(

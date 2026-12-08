@@ -3,8 +3,12 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../../../core/network/api_client.dart';
+import '../../../core/storage/auth_token_storage.dart';
+import '../../../data/datasources/auth_remote_data_source.dart';
 import '../../../data/datasources/rider_remote_data_source.dart';
+import '../../../data/repositories/auth_repository_impl.dart';
 import '../../../data/repositories/sos_repository_impl.dart';
+import '../../../data/services/pi_recording_service.dart';
 import '../controllers/ride_controller.dart';
 import '../controllers/scan_controller.dart';
 import '../widgets/live_sos_widget.dart';
@@ -31,15 +35,36 @@ class _RidePageState extends State<RidePage> {
   @override
   void initState() {
     super.initState();
-    _controller =
-        widget._controller ??
-        RideController(SosRepositoryImpl(RiderRemoteDataSource(ApiClient())));
-    _ownsController = widget._controller == null;
     _scanController = widget.scanController ?? ScanController();
     _ownsScanController = widget.scanController == null;
+    if (widget._controller != null) {
+      _controller = widget._controller!;
+    } else {
+      final tokenStorage = AuthTokenStorage();
+      final authRepository = AuthRepositoryImpl(
+        AuthRemoteDataSource(ApiClient(tokenStorage: tokenStorage)),
+        tokenStorage: tokenStorage,
+      );
+      _controller = RideController(
+        SosRepositoryImpl(
+          RiderRemoteDataSource(ApiClient(tokenStorage: tokenStorage)),
+        ),
+        piRecordingService: PiRecordingService(
+          tokenStorage: tokenStorage,
+          authRepository: authRepository,
+          baseUrlCandidatesProvider: () => [
+            if (_scanController.piStreamUrl != null)
+              _scanController.piStreamUrl!,
+            ..._scanController.piStreamCandidates,
+          ],
+          deviceIdProvider: () => _scanController.scannedPiIdentity?.deviceId,
+        ),
+      );
+    }
+    _ownsController = widget._controller == null;
     _controller.addListener(_refresh);
     _scanController.addListener(_refresh);
-    if (_ownsScanController) _scanController.startPiHealthChecks();
+    _scanController.startPiHealthChecks();
     unawaited(_controller.loadRideDashboard());
   }
 
@@ -136,6 +161,13 @@ class _RidePageState extends State<RidePage> {
                     if (_controller.dashboardError != null) ...[
                       _DashboardErrorCard(
                         message: _controller.dashboardError!,
+                        onRetry: _controller.refreshDashboard,
+                      ),
+                      const SizedBox(height: 12),
+                    ],
+                    if (_controller.recordingError != null) ...[
+                      _DashboardErrorCard(
+                        message: _controller.recordingError!,
                         onRetry: _controller.refreshDashboard,
                       ),
                       const SizedBox(height: 12),
