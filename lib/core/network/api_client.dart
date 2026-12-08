@@ -48,6 +48,34 @@ class ApiClient {
     return _decodeResponse(response);
   }
 
+  Future<List<Map<String, dynamic>>> getList(
+    String path, {
+    bool authenticated = true,
+  }) async {
+    final response = await _client
+        .get(
+          Uri.parse('$_baseUrl$path'),
+          headers: await _headers(authenticated),
+        )
+        .timeout(NetworkSettings.requestTimeout);
+
+    final decoded = _decodeResponseData(response);
+    if (decoded is! List) {
+      throw const FormatException('Expected the response to be a JSON array.');
+    }
+
+    return decoded
+        .map((item) {
+          if (item is! Map) {
+            throw const FormatException(
+              'Expected each JSON array item to be an object.',
+            );
+          }
+          return Map<String, dynamic>.from(item);
+        })
+        .toList(growable: false);
+  }
+
   Future<Map<String, dynamic>> post(
     String path,
     Map<String, dynamic> body, {
@@ -57,10 +85,7 @@ class ApiClient {
     final response = await _client
         .post(
           Uri.parse('$_baseUrl$path'),
-          headers: await _headers(
-            authenticated,
-            refreshToken: refreshToken,
-          ),
+          headers: await _headers(authenticated, refreshToken: refreshToken),
           body: jsonEncode(body),
         )
         .timeout(NetworkSettings.requestTimeout);
@@ -115,14 +140,20 @@ class ApiClient {
   }
 
   Map<String, dynamic> _decodeResponse(http.Response response) {
+    final decoded = _decodeResponseData(response);
+    if (decoded is! Map<String, dynamic>) {
+      throw const FormatException('Expected the response to be a JSON object.');
+    }
+    return decoded;
+  }
+
+  dynamic _decodeResponseData(http.Response response) {
     final decoded = response.body.isEmpty
         ? <String, dynamic>{}
-        : jsonDecode(response.body) as Map<String, dynamic>;
+        : jsonDecode(response.body);
     if (response.statusCode < 200 || response.statusCode >= 300) {
-      throw ApiException(
-        response.statusCode,
-        decoded['message']?.toString() ?? 'The request failed.',
-      );
+      final message = decoded is Map ? decoded['message']?.toString() : null;
+      throw ApiException(response.statusCode, message ?? 'The request failed.');
     }
     return decoded;
   }

@@ -1,5 +1,10 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
+import '../../../core/network/api_client.dart';
+import '../../../data/datasources/rider_remote_data_source.dart';
+import '../../../data/repositories/sos_repository_impl.dart';
 import '../controllers/rescue_controller.dart';
 import '../widgets/active_rescue_widget.dart';
 import '../widgets/rescue_safe_widget.dart';
@@ -20,9 +25,12 @@ class _RescuePageState extends State<RescuePage> {
   @override
   void initState() {
     super.initState();
-    _controller = widget.controller ?? RescueController();
+    _controller =
+        widget.controller ??
+        RescueController(SosRepositoryImpl(RiderRemoteDataSource(ApiClient())));
     _ownsController = widget.controller == null;
     _controller.addListener(_refresh);
+    unawaited(_controller.initialize());
   }
 
   @override
@@ -38,6 +46,7 @@ class _RescuePageState extends State<RescuePage> {
 
   @override
   Widget build(BuildContext context) {
+    final errorMessage = _controller.errorMessage;
     return Scaffold(
       backgroundColor: const Color(0xFFF5F5FA),
       body: SafeArea(
@@ -49,6 +58,16 @@ class _RescuePageState extends State<RescuePage> {
               sliver: SliverList(
                 delegate: SliverChildListDelegate([
                   const _RescueTitle(),
+                  if (errorMessage != null) ...[
+                    const SizedBox(height: 12),
+                    Text(
+                      errorMessage,
+                      style: const TextStyle(
+                        color: Color(0xFFB3261E),
+                        fontSize: 13,
+                      ),
+                    ),
+                  ],
                   const SizedBox(height: 20),
                   _controller.isRescueActive
                       ? ActiveRescueWidget(controller: _controller)

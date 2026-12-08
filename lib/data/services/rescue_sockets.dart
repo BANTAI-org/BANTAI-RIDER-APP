@@ -5,6 +5,8 @@ import 'dart:developer' as developer;
 
 import 'package:socket_io_client/socket_io_client.dart' as io;
 
+import '../../core/constants/network_settings.dart';
+
 // ───────────────────────────────────────────────────────────────
 // Event names — keep in sync with `events/incident-events.ts`
 // ───────────────────────────────────────────────────────────────
@@ -356,14 +358,10 @@ class RescueSocketSubscription {
 // ───────────────────────────────────────────────────────────────
 
 class RescueSocketService {
-  RescueSocketService({String? baseUrl})
-      : _baseUrl = baseUrl ??
-            const String.fromEnvironment(
-              'API_BASE_URL',
-              defaultValue: 'http://localhost:3000',
-            );
+  RescueSocketService({String? socketUrl})
+      : _socketUrl = socketUrl ?? NetworkSettings.incidentSocketUrl;
 
-  final String _baseUrl;
+  final String _socketUrl;
 
   io.Socket? _socket;
   bool _disposed = false;
@@ -402,7 +400,7 @@ class RescueSocketService {
     _teardownSocket();
 
     final socket = io.io(
-      '$_baseUrl/incidents',
+      _socketUrl,
       io.OptionBuilder()
           .setTransports(['websocket'])
           .disableAutoConnect()

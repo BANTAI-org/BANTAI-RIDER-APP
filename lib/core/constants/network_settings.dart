@@ -74,7 +74,18 @@ class NetworkSettings {
   static const String profileUpdatePath = '/drivers/profile';
   static const String sosBroadcastPath = '/profile/sos-broadcast';
   static const String emergencyContactsPath = '/profile/emergency-contacts';
-  static const String manualSosPath = '/incidents';
+  static const String incidentsPath = '/incidents';
+  static const String manualSosPath = incidentsPath;
+  static const String openIncidentsPath = '$incidentsPath/all';
+  static const String shiftStatusPath = '/shift';
+  static String cancelIncidentPath(String incidentId) =>
+      '$incidentsPath/${Uri.encodeComponent(incidentId)}/cancel';
+
+  static const String incidentSocketNamespace = '/incidents';
+  static const String gpsSocketNamespace = '/gps';
+  static String get incidentSocketUrl =>
+      '$commsSocketBaseUrl$incidentSocketNamespace';
+  static String get gpsSocketUrl => '$commsSocketBaseUrl$gpsSocketNamespace';
 
   static String _required(String key) {
     final value = dotenv.env[key]?.trim();
