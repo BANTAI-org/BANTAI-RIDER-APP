@@ -51,6 +51,25 @@ void main() {
     expect(request.url.path, '/incidents/incident-1/cancel');
     expect(jsonDecode(request.body), isEmpty);
   });
+
+  test(
+    'updates driver location through the authenticated REST endpoint',
+    () async {
+      await dataSource(http.Response('', 204)).updateDriverLocation(
+        latitude: 14.5,
+        longitude: 121.0,
+        accuracyMeters: 3.2,
+      );
+
+      expect(request.method, 'POST');
+      expect(request.url.path, '/location/driver');
+      expect(jsonDecode(request.body), {
+        'latitude': 14.5,
+        'longitude': 121.0,
+        'accuracy_meters': 3.2,
+      });
+    },
+  );
 }
 
 class _FakeAuthTokenStorage extends AuthTokenStorage {

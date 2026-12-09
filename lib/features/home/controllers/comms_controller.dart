@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+
 import 'package:flutter/foundation.dart';
 
 import 'package:flutter/material.dart';
@@ -8,7 +9,9 @@ import 'package:google_maps_flutter/google_maps_flutter.dart';
 import 'package:socket_io_client/socket_io_client.dart' as io;
 
 import '../../../core/constants/network_settings.dart';
+import '../../../core/network/api_client.dart';
 import '../../../core/storage/auth_token_storage.dart';
+import '../../../domain/repositories/sos_repository.dart';
 
 enum CommsMode { nearbyMap, radioChat }
 
@@ -276,10 +279,20 @@ class NearbyRider {
 }
 
 class CommsController extends ChangeNotifier {
-  CommsController({AuthTokenStorage? tokenStorage})
-    : _tokenStorage = tokenStorage ?? AuthTokenStorage();
+  factory CommsController({
+    required SosRepository locationRepository,
+    AuthTokenStorage? tokenStorage,
+  }) {
+    return CommsController._(
+      locationRepository,
+      tokenStorage ?? AuthTokenStorage(),
+    );
+  }
+
+  CommsController._(this._locationRepository, this._tokenStorage);
 
   final AuthTokenStorage _tokenStorage;
+  final SosRepository _locationRepository;
   final Map<String, NearbyRider> _riders = {};
   final Map<String, DateTime> _lastSeen = {};
   List<NearbyRider> _visible = const [];
@@ -292,6 +305,7 @@ class CommsController extends ChangeNotifier {
   Timer? _reconnectTimer;
   Timer? _ticker;
   StreamSubscription<Position>? _positionSub;
+  Future<void> _locationUpdateQueue = Future<void>.value();
   bool _disposed = false;
   bool _initialized = false;
   int _reconnectAttempt = 0;
@@ -798,12 +812,27 @@ class CommsController extends ChangeNotifier {
 
   void _sendLocation() {
     final position = _position;
-    final socket = _gpsSocket;
-    if (position == null || socket == null || !_gpsUp) return;
-    socket.emit('location_update', {
-      'latitude': position.latitude,
-      'longitude': position.longitude,
-      'accuracy': position.accuracy,
+    if (position == null || _disposed) return;
+
+    _locationUpdateQueue = _locationUpdateQueue.then((_) async {
+      if (_disposed) return;
+      try {
+        await _locationRepository.updateDriverLocation(
+          latitude: position.latitude,
+          longitude: position.longitude,
+          accuracyMeters: position.accuracy,
+        );
+        if (_disposed) return;
+        _locationError = null;
+      } on ApiException catch (error) {
+        if (_disposed) return;
+        _locationError =
+            'Could not send GPS update (${error.statusCode}): ${error.message}';
+      } catch (error) {
+        if (_disposed) return;
+        _locationError = 'Could not send GPS update: $error';
+      }
+      _notify();
     });
   }
 
