@@ -11,16 +11,12 @@ class PiRecordingService {
   PiRecordingService({
     http.Client? client,
     AuthTokenStorage? tokenStorage,
-    AuthRepository? authRepository,
-    String? baseUrl,
-    List<String> Function()? baseUrlCandidatesProvider,
-    String? Function()? deviceIdProvider,
+    this._authRepository,
+    this._baseUrl,
+    this._baseUrlCandidatesProvider,
+    this._deviceIdProvider,
   }) : _client = client ?? http.Client(),
-       _tokenStorage = tokenStorage ?? AuthTokenStorage(),
-       _authRepository = authRepository,
-       _baseUrl = baseUrl,
-       _baseUrlCandidatesProvider = baseUrlCandidatesProvider,
-       _deviceIdProvider = deviceIdProvider;
+       _tokenStorage = tokenStorage ?? AuthTokenStorage();
 
   final http.Client _client;
   final AuthTokenStorage _tokenStorage;
@@ -93,7 +89,7 @@ class PiRecordingService {
               headers: const {'Content-Type': 'application/json'},
               body: jsonEncode({
                 'user_id': userId.trim(),
-                if (accessToken != null) 'access_token': accessToken,
+                'access_token': ?accessToken,
                 ...extraBody,
               }),
             )

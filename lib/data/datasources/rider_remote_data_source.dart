@@ -73,7 +73,7 @@ class RiderRemoteDataSource {
     await _api.post(NetworkSettings.driverLocationPath, {
       'latitude': latitude,
       'longitude': longitude,
-      if (accuracyMeters != null) 'accuracy_meters': accuracyMeters,
+      'accuracy_meters': ?accuracyMeters,
     });
   }
 }
