@@ -5,13 +5,11 @@ import 'package:http/http.dart' as http;
 
 import '../../core/constants/network_settings.dart';
 import '../../core/storage/auth_token_storage.dart';
-import '../../domain/repositories/auth_repository.dart';
 
 class PiRecordingService {
   PiRecordingService({
     http.Client? client,
     AuthTokenStorage? tokenStorage,
-    this._authRepository,
     this._baseUrl,
     this._baseUrlCandidatesProvider,
     this._deviceIdProvider,
@@ -20,11 +18,9 @@ class PiRecordingService {
 
   final http.Client _client;
   final AuthTokenStorage _tokenStorage;
-  final AuthRepository? _authRepository;
   final String? _baseUrl;
   final List<String> Function()? _baseUrlCandidatesProvider;
   final String? Function()? _deviceIdProvider;
-  Future<String>? _accessTokenTask;
 
   Future<void> startRecording() {
     final deviceId = _deviceIdProvider?.call()?.trim();
@@ -36,10 +32,7 @@ class PiRecordingService {
     );
   }
 
-  Future<void> stopRecording() =>
-      _sendCommand('/api/recording/stop', includeAccessToken: false);
-
-  Future<void> refreshSessionToken() => _sendCommand('/api/session/token');
+  Future<void> stopRecording() => _sendCommand('/api/recording/stop');
 
   Future<void> updateSessionLocation({
     required double latitude,
@@ -52,14 +45,11 @@ class PiRecordingService {
   Future<void> _sendCommand(
     String path, {
     Map<String, Object?> extraBody = const {},
-    bool includeAccessToken = true,
   }) async {
     final userId = await _tokenStorage.readUserId();
     if (userId == null || userId.trim().isEmpty) {
       throw StateError('No signed-in user ID is available for Pi recording.');
     }
-    final accessToken = includeAccessToken ? await _getAccessToken() : null;
-
     final candidates = <String>[
       ...?_baseUrlCandidatesProvider?.call(),
       if (_baseUrl != null) _baseUrl,
@@ -89,7 +79,6 @@ class PiRecordingService {
               headers: const {'Content-Type': 'application/json'},
               body: jsonEncode({
                 'user_id': userId.trim(),
-                'access_token': ?accessToken,
                 ...extraBody,
               }),
             )
@@ -119,67 +108,6 @@ class PiRecordingService {
 
     throw PiRecordingException(
       'Could not reach Pi recording service at ${baseUrls.length} candidate URLs: $lastConnectionError',
-    );
-  }
-
-  Future<String> _getAccessToken() {
-    final activeTask = _accessTokenTask;
-    if (activeTask != null) return activeTask;
-
-    final task = _loadAccessToken();
-    _accessTokenTask = task;
-    return task.whenComplete(() {
-      if (identical(_accessTokenTask, task)) {
-        _accessTokenTask = null;
-      }
-    });
-  }
-
-  Future<String> _loadAccessToken() async {
-    final accessToken = await _tokenStorage.readAccessToken();
-    if (accessToken == null || accessToken.trim().isEmpty) {
-      throw StateError('No signed-in access token is available for Pi recording.');
-    }
-
-    if (!_expiresWithinRefreshWindow(accessToken)) return accessToken;
-
-    final refreshToken = await _tokenStorage.readRefreshToken();
-    if (refreshToken == null || refreshToken.trim().isEmpty) {
-      throw StateError('No refresh token is available for the active ride.');
-    }
-    final authRepository = _authRepository;
-    if (authRepository == null) {
-      throw StateError('Cannot refresh the rider access token for the active ride.');
-    }
-
-    final refreshedTokens = await authRepository.refresh(
-      refreshToken: refreshToken,
-    );
-    if (refreshedTokens.accessToken.trim().isEmpty) {
-      throw StateError('The authentication service returned an empty access token.');
-    }
-    return refreshedTokens.accessToken;
-  }
-
-  bool _expiresWithinRefreshWindow(String token) {
-    final parts = token.split('.');
-    if (parts.length != 3) {
-      throw const FormatException('The access token is not a valid JWT.');
-    }
-
-    final payload = jsonDecode(
-      utf8.decode(base64Url.decode(base64Url.normalize(parts[1]))),
-    );
-    if (payload is! Map<String, dynamic> || payload['exp'] is! num) {
-      throw const FormatException('The access token has no valid expiry.');
-    }
-    final expirySeconds = (payload['exp'] as num).toDouble();
-    final expiry = DateTime.fromMillisecondsSinceEpoch(
-      (expirySeconds * 1000).round(),
-      isUtc: true,
-    );
-    return expiry.isBefore(
-      DateTime.now().toUtc().add(const Duration(minutes: 2)),
     );
   }
 

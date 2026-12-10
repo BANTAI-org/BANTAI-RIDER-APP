@@ -4,9 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../../../core/network/api_client.dart';
 import '../../../core/storage/auth_token_storage.dart';
-import '../../../data/datasources/auth_remote_data_source.dart';
 import '../../../data/datasources/rider_remote_data_source.dart';
-import '../../../data/repositories/auth_repository_impl.dart';
 import '../../../data/repositories/sos_repository_impl.dart';
 import '../../../data/services/pi_recording_service.dart';
 import '../controllers/ride_controller.dart';
@@ -41,17 +39,12 @@ class _RidePageState extends State<RidePage> {
       _controller = widget._controller!;
     } else {
       final tokenStorage = AuthTokenStorage();
-      final authRepository = AuthRepositoryImpl(
-        AuthRemoteDataSource(ApiClient(tokenStorage: tokenStorage)),
-        tokenStorage: tokenStorage,
-      );
       _controller = RideController(
         SosRepositoryImpl(
           RiderRemoteDataSource(ApiClient(tokenStorage: tokenStorage)),
         ),
         piRecordingService: PiRecordingService(
           tokenStorage: tokenStorage,
-          authRepository: authRepository,
           baseUrlCandidatesProvider: () => [
             if (_scanController.piStreamUrl != null)
               _scanController.piStreamUrl!,

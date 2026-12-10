@@ -90,7 +90,6 @@ void main() {
     expect(repository.distanceTelemetryRequests, 1);
     expect(locationService.positionRequests, 1);
     expect(piRecordingService.startRequests, 1);
-    expect(piRecordingService.tokenRefreshRequests, 1);
     expect(controller.distanceTravelled, '0 m');
 
     await controller.endSession();
@@ -249,7 +248,6 @@ class _FakePiRecordingService extends PiRecordingService {
   final Object? startError;
   int startRequests = 0;
   int stopRequests = 0;
-  int tokenRefreshRequests = 0;
   final locations = <(double, double)>[];
 
   @override
@@ -262,11 +260,6 @@ class _FakePiRecordingService extends PiRecordingService {
   @override
   Future<void> stopRecording() async {
     stopRequests++;
-  }
-
-  @override
-  Future<void> refreshSessionToken() async {
-    tokenRefreshRequests++;
   }
 
   @override

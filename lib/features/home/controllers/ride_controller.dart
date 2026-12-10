@@ -40,7 +40,6 @@ class RideController extends ChangeNotifier {
   String? _locationError;
   String? _recordingError;
   String? _piLocationError;
-  String? _piTokenError;
   bool _piRecordingStarted = false;
   bool _piRecordingMayBeActive = false;
   Future<void>? _piRecordingStartTask;
@@ -61,7 +60,7 @@ class RideController extends ChangeNotifier {
   String? get dashboardError => _dashboardError;
   String? get telemetryError => _locationError ?? _telemetryError;
   String? get recordingError =>
-      _piTokenError ?? _piLocationError ?? _recordingError;
+      _piLocationError ?? _recordingError;
   bool get isSosActive => _isSosActive;
   bool get isSosSending => _isSosSending;
   String? get sosError => _sosError;
@@ -170,19 +169,7 @@ class RideController extends ChangeNotifier {
     } catch (error) {
       _telemetryError = 'Could not load ride telemetry: $error';
     } finally {
-      if (_isSessionLive && !_isDisposed) {
-        await _refreshPiSessionToken();
-      }
       if (!_isDisposed) notifyListeners();
-    }
-  }
-
-  Future<void> _refreshPiSessionToken() async {
-    try {
-      await _piRecordingService.refreshSessionToken();
-      _piTokenError = null;
-    } catch (error) {
-      _piTokenError = 'Could not refresh Pi session authentication: $error';
     }
   }
 
@@ -415,7 +402,6 @@ class RideController extends ChangeNotifier {
       _piRecordingStarted = true;
       _recordingError = null;
       _piLocationError = null;
-      _piTokenError = null;
     } catch (error) {
       _recordingError = 'Could not start Pi footage recording: $error';
     } finally {
@@ -434,7 +420,6 @@ class RideController extends ChangeNotifier {
       _piRecordingMayBeActive = false;
       _recordingError = null;
       _piLocationError = null;
-      _piTokenError = null;
     } catch (error) {
       _recordingError = 'Could not stop Pi footage recording: $error';
     } finally {
