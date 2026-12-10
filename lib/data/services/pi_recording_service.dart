@@ -5,6 +5,7 @@ import 'package:http/http.dart' as http;
 
 import '../../core/constants/network_settings.dart';
 import '../../core/storage/auth_token_storage.dart';
+import '../../domain/entities/pi_clip_data.dart';
 
 class PiRecordingService {
   PiRecordingService({
@@ -41,6 +42,80 @@ class PiRecordingService {
     '/api/session/location',
     extraBody: {'latitude': latitude, 'longitude': longitude},
   );
+
+  Future<List<PiClipData>> fetchClips() async {
+    final baseUrls = await _getValidBaseUrls();
+    Object? lastError;
+
+    for (final baseUrl in baseUrls) {
+      try {
+        final response = await _client
+            .get(Uri.parse('$baseUrl/api/clips'))
+            .timeout(const Duration(seconds: 5));
+
+        if (response.statusCode >= 200 && response.statusCode < 300) {
+          final payload = jsonDecode(response.body);
+          if (payload is Map<String, dynamic>) {
+            final clips = payload['clips'];
+            if (clips is List) {
+              return clips
+                  .whereType<Map<String, dynamic>>()
+                  .map((json) => PiClipData.fromJson(json))
+                  .toList();
+            }
+          }
+        }
+        lastError = 'Failed to fetch clips: ${response.statusCode}';
+      } on TimeoutException catch (e) {
+        lastError = e;
+      } on http.ClientException catch (e) {
+        lastError = e;
+      } on FormatException catch (e) {
+        lastError = e;
+      }
+    }
+
+    throw PiRecordingException(
+      'Could not fetch clips from Pi: $lastError',
+    );
+  }
+
+  Future<String> getClipStreamUrl(String filename) async {
+    final baseUrls = await _getValidBaseUrls();
+    if (baseUrls.isEmpty) {
+      throw PiRecordingException('No valid Pi URL available');
+    }
+    return '${baseUrls.first}/api/clips/$filename/stream';
+  }
+
+  Future<void> deleteClip(String filename) async {
+    final baseUrls = await _getValidBaseUrls();
+    Object? lastError;
+
+    for (final baseUrl in baseUrls) {
+      try {
+        final response = await _client
+            .delete(Uri.parse('$baseUrl/api/clips/$filename'))
+            .timeout(const Duration(seconds: 5));
+
+        if (response.statusCode >= 200 && response.statusCode < 300) {
+          return;
+        }
+        if (response.statusCode == 404) {
+          throw PiRecordingException('Clip not found');
+        }
+        lastError = 'Failed to delete clip: ${response.statusCode}';
+      } on TimeoutException catch (e) {
+        lastError = e;
+      } on http.ClientException catch (e) {
+        lastError = e;
+      }
+    }
+
+    throw PiRecordingException(
+      'Could not delete clip from Pi: $lastError',
+    );
+  }
 
   Future<void> _sendCommand(
     String path, {
@@ -109,6 +184,26 @@ class PiRecordingService {
     throw PiRecordingException(
       'Could not reach Pi recording service at ${baseUrls.length} candidate URLs: $lastConnectionError',
     );
+  }
+
+  Future<List<String>> _getValidBaseUrls() async {
+    final candidates = <String>[
+      ...?_baseUrlCandidatesProvider?.call(),
+      if (_baseUrl != null) _baseUrl,
+      NetworkSettings.piCameraBaseUrl,
+      NetworkSettings.raspberryBaseUrl,
+      'http://192.168.4.1:8000',
+      'http://192.168.43.1:8000',
+      'http://192.168.137.1:8000',
+    ];
+    final baseUrls = <String>[];
+    for (final candidate in candidates) {
+      final normalized = NetworkSettings.normalizeBaseUrl(candidate);
+      if (normalized != null && !baseUrls.contains(normalized)) {
+        baseUrls.add(normalized);
+      }
+    }
+    return baseUrls;
   }
 
   void dispose() => _client.close();

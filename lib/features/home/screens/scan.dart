@@ -1,9 +1,11 @@
 import 'dart:async';
 
+import 'package:bantai_rider_app/domain/entities/pi_clip_data.dart';
 import 'package:flutter/material.dart';
 
 import '../../../core/constants/network_settings.dart';
 import '../controllers/scan_controller.dart';
+import '../widgets/pi_clips_viewer_widget.dart';
 import '../widgets/scan_camera_widget.dart';
 import '../widgets/scan_pair_widget.dart';
 import '../widgets/scan_status_widget.dart';
@@ -93,7 +95,17 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
                     ),
                     const SizedBox(height: 22),
                     const ScanStatusWidget(),
-                  ] else
+                  ] else if (_controller.mode == ScanMode.clips)
+                    PiClipsViewerWidget(
+                      clips: _controller.clips,
+                      isLoading: _controller.isLoadingClips,
+                      error: _controller.clipsError,
+                      onRefresh: _controller.fetchClips,
+                      onDownloadClip: _controller.downloadClip,
+                      onDeleteClip: _controller.deleteClip,
+                      getStreamUrl: _controller.getClipStreamUrl,
+                    )
+                  else
                     ScanPairWidget(
                       controller: _controller,
                       isPairing: _controller.isPairing,
@@ -139,6 +151,11 @@ class _ModeSelector extends StatelessWidget {
             label: 'Pair Device',
             selected: mode == ScanMode.pairDevice,
             onTap: () => onSelected(ScanMode.pairDevice),
+          ),
+          _ModeButton(
+            label: 'Clips',
+            selected: mode == ScanMode.clips,
+            onTap: () => onSelected(ScanMode.clips),
           ),
         ],
       ),

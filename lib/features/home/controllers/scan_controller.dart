@@ -1,15 +1,19 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
+import 'package:bantai_rider_app/domain/entities/pi_clip_data.dart';
 import 'package:bantai_rider_app/domain/entities/pi_health_data.dart';
+import 'package:bantai_rider_app/data/services/pi_recording_service.dart';
 import 'package:http/http.dart' as http;
+import 'package:path_provider/path_provider.dart';
 
 import 'package:flutter/foundation.dart';
 
 import '../../../data/services/provisioning_service.dart';
 import '../../../core/constants/network_settings.dart';
 
-enum ScanMode { camera, pairDevice }
+enum ScanMode { camera, pairDevice, clips }
 
 enum ProvisioningStep {
   idle,
@@ -25,10 +29,14 @@ enum ProvisioningStep {
 class ScanController extends ChangeNotifier {
   static const piHealthCheckInterval = Duration(seconds: 10);
 
-  ScanController({ProvisioningService? provisioningService})
-    : _provisioningService = provisioningService ?? ProvisioningService();
+  ScanController({
+    ProvisioningService? provisioningService,
+    PiRecordingService? recordingService,
+  })  : _provisioningService = provisioningService ?? ProvisioningService(),
+        _recordingService = recordingService ?? PiRecordingService();
 
   final ProvisioningService _provisioningService;
+  final PiRecordingService _recordingService;
 
   ScanMode _mode = ScanMode.camera;
   bool _isDownloading = false;
@@ -50,6 +58,10 @@ class ScanController extends ChangeNotifier {
   bool _isPiChecking = false;
   bool _isDisposed = false;
 
+  List<PiClipData> _clips = [];
+  bool _isLoadingClips = false;
+  String? _clipsError;
+
   ScanMode get mode => _mode;
   bool get isDownloading => _isDownloading;
   bool get isPaired => _isPaired;
@@ -66,6 +78,10 @@ class ScanController extends ChangeNotifier {
   List<String> get piStreamCandidates => _piStreamCandidates;
   bool get isPiOnline => _piHealth != null;
   bool get isPiChecking => _isPiChecking;
+
+  List<PiClipData> get clips => _clips;
+  bool get isLoadingClips => _isLoadingClips;
+  String? get clipsError => _clipsError;
 
   String get deviceName => _scannedPiIdentity?.deviceId ?? 'Pi 5 Connection';
   String get deviceIdentifier =>
@@ -380,6 +396,80 @@ class ScanController extends ChangeNotifier {
 
   void reportLostDevice() {
     // TODO(backend): Lock the device and alert the operator.
+  }
+
+  Future<void> fetchClips() async {
+    if (_isLoadingClips) return;
+
+    _isLoadingClips = true;
+    _clipsError = null;
+    notifyListeners();
+
+    try {
+      _clips = await _recordingService.fetchClips();
+    } on PiRecordingException catch (e) {
+      _clipsError = e.message;
+    } catch (e) {
+      _clipsError = 'Failed to fetch clips: $e';
+    } finally {
+      _isLoadingClips = false;
+      notifyListeners();
+    }
+  }
+
+  Future<String> getClipStreamUrl(String filename) async {
+    return _recordingService.getClipStreamUrl(filename);
+  }
+
+  Future<void> downloadClip(PiClipData clip) async {
+    final baseUrls = await _getValidPiUrls();
+    if (baseUrls.isEmpty) {
+      throw Exception('No valid Pi URL available');
+    }
+
+    final url = '${baseUrls.first}${clip.downloadPath}';
+    final response = await http.Client().get(Uri.parse(url));
+
+    if (response.statusCode != 200) {
+      throw Exception('Failed to download clip: ${response.statusCode}');
+    }
+
+    final directory = await getApplicationDocumentsDirectory();
+    final clipsDir = Directory('${directory.path}/bantai_clips');
+    if (!await clipsDir.exists()) {
+      await clipsDir.create(recursive: true);
+    }
+
+    final file = File('${clipsDir.path}/${clip.filename}');
+    await file.writeAsBytes(response.bodyBytes);
+
+    debugPrint('[BANTAI] Downloaded clip to ${file.path}');
+  }
+
+  Future<void> deleteClip(PiClipData clip) async {
+    await _recordingService.deleteClip(clip.filename);
+    _clips.removeWhere((c) => c.filename == clip.filename);
+    notifyListeners();
+  }
+
+  Future<List<String>> _getValidPiUrls() async {
+    final candidates = <String>[
+      ...piStreamCandidates,
+      if (piStreamUrl != null) piStreamUrl!,
+      NetworkSettings.piCameraBaseUrl,
+      NetworkSettings.raspberryBaseUrl,
+      'http://192.168.4.1:8000',
+      'http://192.168.43.1:8000',
+      'http://192.168.137.1:8000',
+    ];
+    final baseUrls = <String>[];
+    for (final candidate in candidates) {
+      final normalized = NetworkSettings.normalizeBaseUrl(candidate);
+      if (normalized != null && !baseUrls.contains(normalized)) {
+        baseUrls.add(normalized);
+      }
+    }
+    return baseUrls;
   }
 
   @override
