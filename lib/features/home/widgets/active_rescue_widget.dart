@@ -16,35 +16,20 @@ class ActiveRescueWidget extends StatelessWidget {
       children: [
         RescueDispatchBanner(message: controller.dispatchedMessage),
         const SizedBox(height: 20),
-        RescueResponderCard(
-          name: controller.activeUnit,
-          details: controller.activeUnitDetails,
-          distance: controller.activeUnitDistance,
-          status: 'arriving',
-          progress: 0.82,
-          color: const Color(0xFFFF3B38),
-          icon: Icons.local_hospital_rounded,
-        ),
-        const SizedBox(height: 14),
-        const RescueResponderCard(
-          name: 'PNP Mobile Patrol',
-          details: 'Car 12 - Station 6',
-          distance: '1.6 km',
-          status: 'en route',
-          progress: 0.58,
-          color: Color(0xFF25C66A),
-          icon: Icons.verified_user_rounded,
-        ),
-        const SizedBox(height: 14),
-        const RescueResponderCard(
-          name: 'Barangay Tanod',
-          details: 'Brgy. Kapitolyo Outpost',
-          distance: '2.4 km',
-          status: 'dispatched',
-          progress: 0.33,
-          color: Color(0xFF25C66A),
-          icon: Icons.groups_rounded,
-        ),
+        if (controller.activeUnit.isNotEmpty)
+          RescueResponderCard(
+            name: controller.activeUnit,
+            details: controller.activeUnitDetails,
+            distance: controller.activeUnitDistance,
+            status: 'Live responder tracking',
+            color: const Color(0xFFFF3B38),
+            icon: Icons.local_hospital_rounded,
+          )
+        else
+          const Text(
+            'Waiting for live responder tracking.',
+            style: TextStyle(color: Color(0xFF96979C), fontSize: 13),
+          ),
         const SizedBox(height: 22),
         const Align(
           alignment: Alignment.centerLeft,

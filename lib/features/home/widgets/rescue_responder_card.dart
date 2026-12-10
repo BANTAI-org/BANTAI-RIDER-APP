@@ -7,7 +7,7 @@ class RescueResponderCard extends StatelessWidget {
     required this.details,
     required this.distance,
     required this.status,
-    required this.progress,
+    this.progress,
     required this.color,
     required this.icon,
   });
@@ -16,7 +16,7 @@ class RescueResponderCard extends StatelessWidget {
   final String details;
   final String distance;
   final String status;
-  final double progress;
+  final double? progress;
   final Color color;
   final IconData icon;
 
@@ -86,14 +86,16 @@ class RescueResponderCard extends StatelessWidget {
               ),
             ],
           ),
-          const SizedBox(height: 12),
-          Align(
-            alignment: Alignment.centerLeft,
-            child: FractionallySizedBox(
-              widthFactor: progress,
-              child: Container(height: 4, color: color),
+          if (progress != null) ...[
+            const SizedBox(height: 12),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: FractionallySizedBox(
+                widthFactor: progress!.clamp(0.0, 1.0).toDouble(),
+                child: Container(height: 4, color: color),
+              ),
             ),
-          ),
+          ],
           const SizedBox(height: 8),
           Align(
             alignment: Alignment.centerLeft,

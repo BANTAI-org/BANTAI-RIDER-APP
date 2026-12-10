@@ -11,8 +11,8 @@ class ApiClient {
     AuthTokenStorage? tokenStorage,
     String? baseUrl,
   }) : _baseUrl = baseUrl ?? NetworkSettings.baseUrl,
-      _client = client ?? http.Client(),
-      _tokenStorage = tokenStorage ?? AuthTokenStorage();
+       _client = client ?? http.Client(),
+       _tokenStorage = tokenStorage ?? AuthTokenStorage();
 
   final http.Client _client;
   final AuthTokenStorage _tokenStorage;
@@ -46,6 +46,25 @@ class ApiClient {
         .timeout(NetworkSettings.requestTimeout);
 
     return _decodeResponse(response);
+  }
+
+  Future<Map<String, dynamic>?> getNullableMap(
+    String path, {
+    bool authenticated = true,
+  }) async {
+    final response = await _client
+        .get(
+          Uri.parse('$_baseUrl$path'),
+          headers: await _headers(authenticated),
+        )
+        .timeout(NetworkSettings.requestTimeout);
+
+    final decoded = _decodeResponseData(response);
+    if (decoded == null) return null;
+    if (decoded is! Map) {
+      throw const FormatException('Expected a JSON object or null.');
+    }
+    return Map<String, dynamic>.from(decoded);
   }
 
   Future<List<Map<String, dynamic>>> getList(

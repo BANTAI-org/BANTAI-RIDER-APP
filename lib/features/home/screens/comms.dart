@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 
 import '../../../core/network/api_client.dart';
 import '../../../core/storage/auth_token_storage.dart';
+import '../../../data/datasources/comms_remote_data_source.dart';
+import '../../../data/datasources/profile_remote_data_source.dart';
 import '../../../data/datasources/rider_remote_data_source.dart';
 import '../../../data/repositories/sos_repository_impl.dart';
 import '../controllers/comms_controller.dart';
@@ -9,6 +11,7 @@ import '../widgets/comms_chat_panel.dart';
 import '../widgets/comms_header.dart';
 import '../widgets/comms_map_panel.dart';
 import '../widgets/comms_mode_switcher.dart';
+import '../widgets/social_voice_panel.dart';
 
 class CommsPage extends StatefulWidget {
   const CommsPage({super.key, this.controller});
@@ -30,11 +33,13 @@ class _CommsPageState extends State<CommsPage> {
       _controller = widget.controller!;
     } else {
       final tokenStorage = AuthTokenStorage();
+      final api = ApiClient(tokenStorage: tokenStorage);
+      final riderDataSource = RiderRemoteDataSource(api);
       _controller = CommsController(
         tokenStorage: tokenStorage,
-        locationRepository: SosRepositoryImpl(
-          RiderRemoteDataSource(ApiClient(tokenStorage: tokenStorage)),
-        ),
+        locationRepository: SosRepositoryImpl(riderDataSource),
+        commsRemoteDataSource: CommsRemoteDataSource(api),
+        profileRemoteDataSource: ProfileRemoteDataSource(api),
       );
     }
     _ownsController = widget.controller == null;
@@ -63,6 +68,8 @@ class _CommsPageState extends State<CommsPage> {
             children: [
               const CommsHeader(),
               const SizedBox(height: 18),
+              SocialVoicePanel(controller: _controller),
+              const SizedBox(height: 10),
               CommsModeSwitcher(
                 mode: _controller.mode,
                 onModeSelected: _controller.selectMode,
@@ -76,9 +83,9 @@ class _CommsPageState extends State<CommsPage> {
                           key: const ValueKey(CommsMode.nearbyMap),
                           controller: _controller,
                         )
-                      : const SingleChildScrollView(
+                      : SingleChildScrollView(
                           key: ValueKey(CommsMode.radioChat),
-                          child: CommsChatPanel(),
+                          child: CommsChatPanel(controller: _controller),
                         ),
                 ),
               ),

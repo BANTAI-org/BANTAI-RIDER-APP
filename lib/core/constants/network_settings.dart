@@ -77,15 +77,27 @@ class NetworkSettings {
   static const String incidentsPath = '/incidents';
   static const String manualSosPath = incidentsPath;
   static const String openIncidentsPath = '$incidentsPath/all';
+  static const String activeCommsChannelPath = '/comms/active';
+  static const String socialVoiceJoinPath = '/social-comms/voice/join';
+  static String commsMessagesPath(String channelId) =>
+      '/comms/${Uri.encodeComponent(channelId)}/messages';
+  static String commsRadioQueuePath(String channelId) =>
+      '/comms/${Uri.encodeComponent(channelId)}/radio/queue';
   static const String shiftStatusPath = '/shift';
   static String cancelIncidentPath(String incidentId) =>
       '$incidentsPath/${Uri.encodeComponent(incidentId)}/cancel';
 
   static const String incidentSocketNamespace = '/incidents';
   static const String gpsSocketNamespace = '/gps';
+  static const String commsSocketNamespace = '/comms';
+  static const String socialVoiceSocketNamespace = '/social-voice';
   static String get incidentSocketUrl =>
       '$commsSocketBaseUrl$incidentSocketNamespace';
   static String get gpsSocketUrl => '$commsSocketBaseUrl$gpsSocketNamespace';
+  static String get commsSocketUrl =>
+      '$commsSocketBaseUrl$commsSocketNamespace';
+  static String get socialVoiceSocketUrl =>
+      '$commsSocketBaseUrl$socialVoiceSocketNamespace';
 
   static String _required(String key) {
     final value = dotenv.env[key]?.trim();

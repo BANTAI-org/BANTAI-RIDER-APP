@@ -11,6 +11,10 @@ import 'package:socket_io_client/socket_io_client.dart' as io;
 import '../../../core/constants/network_settings.dart';
 import '../../../core/network/api_client.dart';
 import '../../../core/storage/auth_token_storage.dart';
+import '../../../data/datasources/comms_remote_data_source.dart';
+import '../../../data/datasources/profile_remote_data_source.dart';
+import '../../../data/services/realtimekit_voice_service.dart';
+import '../../../domain/entities/comms_data.dart';
 import '../../../domain/repositories/sos_repository.dart';
 
 enum CommsMode { nearbyMap, radioChat }
@@ -281,24 +285,42 @@ class NearbyRider {
 class CommsController extends ChangeNotifier {
   factory CommsController({
     required SosRepository locationRepository,
+    required CommsRemoteDataSource commsRemoteDataSource,
+    required ProfileRemoteDataSource profileRemoteDataSource,
+    RealtimeKitVoiceService? voiceService,
     AuthTokenStorage? tokenStorage,
   }) {
     return CommsController._(
       locationRepository,
+      commsRemoteDataSource,
+      profileRemoteDataSource,
+      voiceService ?? RealtimeKitVoiceService(),
       tokenStorage ?? AuthTokenStorage(),
     );
   }
 
-  CommsController._(this._locationRepository, this._tokenStorage);
+  CommsController._(
+    this._locationRepository,
+    this._commsRemoteDataSource,
+    this._profileRemoteDataSource,
+    this._voiceService,
+    this._tokenStorage,
+  );
 
   final AuthTokenStorage _tokenStorage;
   final SosRepository _locationRepository;
+  final CommsRemoteDataSource _commsRemoteDataSource;
+  final ProfileRemoteDataSource _profileRemoteDataSource;
+  final RealtimeKitVoiceService _voiceService;
   final Map<String, NearbyRider> _riders = {};
   final Map<String, DateTime> _lastSeen = {};
   List<NearbyRider> _visible = const [];
 
   io.Socket? _gpsSocket;
   io.Socket? _incidentsSocket;
+  io.Socket? _channelSocket;
+  io.Socket? _voicePresenceSocket;
+  String? _channelSocketChannelId;
   bool _gpsUp = false;
   bool _incidentsUp = false;
 
@@ -306,6 +328,7 @@ class CommsController extends ChangeNotifier {
   Timer? _ticker;
   StreamSubscription<Position>? _positionSub;
   Future<void> _locationUpdateQueue = Future<void>.value();
+  int _channelGeneration = 0;
   bool _disposed = false;
   bool _initialized = false;
   int _reconnectAttempt = 0;
@@ -315,6 +338,20 @@ class CommsController extends ChangeNotifier {
   bool _isLoadingLocation = false;
   String? _locationError;
   String? _connectionError;
+  String? _commsError;
+  ActiveCommsChannel? _activeChannel;
+  List<CommsMessage> _messages = const [];
+  List<RadioQueueEntry> _radioQueue = const [];
+  bool _isSendingMessage = false;
+  VoiceCallState _voiceCallState = VoiceCallState.disconnected;
+  bool _isVoiceActionInProgress = false;
+  bool _isVoiceMuted = false;
+  String? _voiceError;
+  String? _voicePresenceError;
+  String? _voiceGeohash;
+  final Map<String, String> _voicePeers = {};
+  int _voicePeerCount = 0;
+  int _voiceOperation = 0;
   CommsConnectionState _connectionState = CommsConnectionState.disconnected;
 
   CommsMode get mode => _mode;
@@ -322,6 +359,21 @@ class CommsController extends ChangeNotifier {
   bool get isLoadingLocation => _isLoadingLocation;
   String? get locationError => _locationError;
   String? get connectionError => _connectionError;
+  String? get commsError => _commsError;
+  ActiveCommsChannel? get activeChannel => _activeChannel;
+  List<CommsMessage> get messages => _messages;
+  List<RadioQueueEntry> get radioQueue => _radioQueue;
+  bool get isSendingMessage => _isSendingMessage;
+  VoiceCallState get voiceCallState => _voiceCallState;
+  bool get isVoiceActionInProgress => _isVoiceActionInProgress;
+  bool get isVoiceMuted => _isVoiceMuted;
+  String? get voiceError => _voiceError;
+  String? get voicePresenceError => _voicePresenceError;
+  String? get voiceGeohash => _voiceGeohash;
+  int get voicePeerCount => _voicePeerCount;
+  List<String> get voicePeerNames => List.unmodifiable(_voicePeers.values);
+  bool get canJoinVoice => _position != null;
+  bool get isCommsConnected => _channelSocket?.connected ?? false;
   CommsConnectionState get connectionState => _connectionState;
   bool get isConnected => _connectionState == CommsConnectionState.connected;
 
@@ -373,7 +425,7 @@ class CommsController extends ChangeNotifier {
       _pruneStale();
       _notify();
     });
-    await Future.wait([refreshLocation(), connect()]);
+    await Future.wait([refreshLocation(), connect(), refreshCommsChannel()]);
   }
 
   void selectMode(CommsMode mode) {
@@ -395,6 +447,9 @@ class CommsController extends ChangeNotifier {
     'incident.peer_responded',
     'incident.severity_changed',
     'incident.peer_stand_down',
+    'incident.peer_nearby',
+    'incident.wave_offer',
+    'incident.tracking_updated',
     'report.status_changed',
   ];
 
@@ -467,7 +522,424 @@ class CommsController extends ChangeNotifier {
     _reconnectTimer?.cancel();
     _reconnectAttempt = 0;
     _teardownSockets();
+    _disconnectChannelSocket();
     if (!_disposed) _setConnectionState(CommsConnectionState.disconnected);
+  }
+
+  Future<void> refreshCommsChannel() => _refreshActiveChannel();
+
+  Future<void> _refreshActiveChannel({bool waitForCreation = false}) async {
+    final generation = ++_channelGeneration;
+    try {
+      ActiveCommsChannel? channel;
+      final attempts = waitForCreation ? 10 : 1;
+      for (var attempt = 0; attempt < attempts; attempt++) {
+        channel = await _commsRemoteDataSource.getActiveChannel();
+        if (_disposed || generation != _channelGeneration) return;
+        if (channel != null || attempt + 1 == attempts) break;
+        await Future<void>.delayed(const Duration(milliseconds: 500));
+      }
+
+      final changed = _activeChannel?.channelId != channel?.channelId;
+
+      if (channel == null) {
+        _activeChannel = null;
+        _messages = const [];
+        _radioQueue = const [];
+        _commsError = null;
+        _disconnectChannelSocket();
+        _notify();
+        return;
+      }
+
+      _activeChannel = channel;
+      _commsError = null;
+      if (changed) {
+        _messages = const [];
+        _radioQueue = const [];
+        _disconnectChannelSocket();
+      }
+      _notify();
+
+      await _loadCommsSnapshot(channel.channelId, generation);
+      if (_disposed || generation != _channelGeneration) return;
+      await _connectChannelSocket(channel.channelId, generation);
+    } catch (error) {
+      if (_disposed || generation != _channelGeneration) return;
+      _commsError = 'Could not load the active comms channel: $error';
+      _notify();
+    }
+  }
+
+  Future<void> _loadCommsSnapshot(String channelId, int generation) async {
+    try {
+      final messages = await _commsRemoteDataSource.getMessages(channelId);
+      final queue = await _commsRemoteDataSource.getRadioQueue(channelId);
+      if (_disposed ||
+          generation != _channelGeneration ||
+          _activeChannel?.channelId != channelId) {
+        return;
+      }
+      _messages = [...messages]
+        ..sort((left, right) => left.createdAt.compareTo(right.createdAt));
+      _radioQueue = queue;
+      _commsError = null;
+      _notify();
+    } catch (error) {
+      if (_disposed ||
+          generation != _channelGeneration ||
+          _activeChannel?.channelId != channelId) {
+        return;
+      }
+      _commsError = 'Could not refresh comms messages and queue: $error';
+      _notify();
+    }
+  }
+
+  Future<void> _connectChannelSocket(String channelId, int generation) async {
+    if (_channelSocket != null &&
+        _channelSocketChannelId == channelId &&
+        _channelSocket!.connected) {
+      return;
+    }
+
+    final token = await _tokenStorage.readAccessToken();
+    if (_disposed ||
+        generation != _channelGeneration ||
+        _activeChannel?.channelId != channelId) {
+      return;
+    }
+    if (token == null || token.isEmpty) {
+      throw StateError('A signed-in access token is required for chat.');
+    }
+
+    _disconnectChannelSocket();
+    final socket = io.io(
+      NetworkSettings.commsSocketUrl,
+      io.OptionBuilder()
+          .setTransports(['websocket'])
+          .enableForceNew()
+          .disableAutoConnect()
+          .setAuth({'token': token})
+          .setQuery({'channelId': channelId})
+          .build(),
+    );
+    _channelSocket = socket;
+    _channelSocketChannelId = channelId;
+
+    socket.on('connect', (_) {
+      if (!_isCurrentChannelSocket(socket)) return;
+      _commsError = null;
+      _notify();
+      unawaited(_loadCommsSnapshot(channelId, generation));
+    });
+    socket.on('comms.message_new', _handleCommsMessage);
+    socket.on('comms.queue_updated', _handleRadioQueueUpdate);
+    socket.on('connect_error', (error) {
+      if (!_isCurrentChannelSocket(socket)) return;
+      _commsError = 'Could not connect to the comms channel: $error';
+      _notify();
+    });
+    socket.on('disconnect', (reason) {
+      if (!_isCurrentChannelSocket(socket)) return;
+      _commsError = 'Comms channel disconnected: $reason';
+      _notify();
+    });
+    socket.connect();
+  }
+
+  bool _isCurrentChannelSocket(io.Socket socket) =>
+      identical(socket, _channelSocket);
+
+  void _disconnectChannelSocket() {
+    final socket = _channelSocket;
+    _channelSocket = null;
+    _channelSocketChannelId = null;
+    socket?.dispose();
+  }
+
+  void _handleCommsMessage(dynamic raw) {
+    try {
+      final json = _asMap(raw);
+      if (json == null) {
+        throw const FormatException('The comms message must be an object.');
+      }
+      _appendCommsMessage(CommsMessage.fromJson(json));
+    } on FormatException catch (error) {
+      _commsError = error.message;
+      _notify();
+    }
+  }
+
+  void _handleRadioQueueUpdate(dynamic raw) {
+    if (raw is! List) {
+      _commsError = 'The radio queue update must be a list.';
+      _notify();
+      return;
+    }
+    try {
+      _radioQueue = raw
+          .map((entry) {
+            final json = _asMap(entry);
+            if (json == null) {
+              throw const FormatException('Invalid radio queue entry.');
+            }
+            return RadioQueueEntry.fromJson(json);
+          })
+          .toList(growable: false);
+      _commsError = null;
+      _notify();
+    } on FormatException catch (error) {
+      _commsError = error.message;
+      _notify();
+    }
+  }
+
+  void _appendCommsMessage(CommsMessage message) {
+    if (_activeChannel?.channelId != message.channelId ||
+        _messages.any((existing) => existing.id == message.id)) {
+      return;
+    }
+    _messages = [..._messages, message]
+      ..sort((left, right) => left.createdAt.compareTo(right.createdAt));
+    _commsError = null;
+    _notify();
+  }
+
+  Future<void> sendMessage(String text) async {
+    final channelId = _activeChannel?.channelId;
+    final content = text.trim();
+    if (_disposed ||
+        channelId == null ||
+        content.isEmpty ||
+        _isSendingMessage) {
+      return;
+    }
+
+    _isSendingMessage = true;
+    _commsError = null;
+    _notify();
+    try {
+      final message = await _commsRemoteDataSource.sendMessage(
+        channelId,
+        content,
+      );
+      if (_disposed || _activeChannel?.channelId != channelId) return;
+      _appendCommsMessage(message);
+    } catch (error) {
+      if (_disposed) return;
+      _commsError = 'Could not send the message: $error';
+    } finally {
+      _isSendingMessage = false;
+      _notify();
+    }
+  }
+
+  Future<void> joinVoiceCall() async {
+    final position = _position;
+    if (_disposed ||
+        position == null ||
+        _voiceCallState != VoiceCallState.disconnected) {
+      return;
+    }
+
+    final operation = ++_voiceOperation;
+    _voiceCallState = VoiceCallState.joining;
+    _voiceError = null;
+    _notify();
+
+    try {
+      await _voiceService.requestMicrophonePermission();
+      if (_disposed || operation != _voiceOperation) return;
+      final profile = await _profileRemoteDataSource.getRiderProfile();
+      if (_disposed || operation != _voiceOperation) return;
+      final displayName =
+          [profile.firstName, profile.middleName, profile.lastName]
+              .whereType<String>()
+              .map((name) => name.trim())
+              .where((name) => name.isNotEmpty)
+              .join(' ');
+      if (displayName.isEmpty) {
+        throw StateError(
+          'Add your name to your rider profile before joining voice.',
+        );
+      }
+
+      final credentials = await _commsRemoteDataSource.joinSocialVoiceRoom(
+        latitude: position.latitude,
+        longitude: position.longitude,
+        displayName: displayName,
+      );
+      if (_disposed || operation != _voiceOperation) return;
+
+      _voiceGeohash = credentials.geohash;
+      await _connectVoicePresence(
+        geohash: credentials.geohash,
+        displayName: displayName,
+        operation: operation,
+      );
+      if (_disposed || operation != _voiceOperation) return;
+
+      await _voiceService.join(authToken: credentials.authToken);
+      if (_disposed || operation != _voiceOperation) {
+        await _voiceService.leave();
+        return;
+      }
+
+      _voiceCallState = VoiceCallState.joined;
+      _isVoiceMuted = false;
+      _voiceError = null;
+    } catch (error) {
+      if (_disposed || operation != _voiceOperation) return;
+      _disconnectVoicePresence();
+      _voiceCallState = VoiceCallState.disconnected;
+      _voiceError = 'Could not join voice: $error';
+    } finally {
+      if (!_disposed && operation == _voiceOperation) _notify();
+    }
+  }
+
+  Future<void> toggleVoiceMute() async {
+    if (_disposed ||
+        _voiceCallState != VoiceCallState.joined ||
+        _isVoiceActionInProgress) {
+      return;
+    }
+
+    _isVoiceActionInProgress = true;
+    _voiceError = null;
+    _notify();
+    try {
+      _isVoiceMuted = await _voiceService.setMuted(!_isVoiceMuted);
+    } catch (error) {
+      _voiceError = 'Could not change microphone state: $error';
+    } finally {
+      _isVoiceActionInProgress = false;
+      _notify();
+    }
+  }
+
+  Future<void> leaveVoiceCall() async {
+    if (_disposed || _voiceCallState == VoiceCallState.disconnected) return;
+
+    ++_voiceOperation;
+    _voiceCallState = VoiceCallState.leaving;
+    _voiceError = null;
+    _notify();
+    try {
+      await _voiceService.leave();
+    } catch (error) {
+      _voiceError = 'Could not leave voice: $error';
+    } finally {
+      _disconnectVoicePresence();
+      _voiceCallState = VoiceCallState.disconnected;
+      _isVoiceMuted = false;
+      _isVoiceActionInProgress = false;
+      _notify();
+    }
+  }
+
+  Future<void> _connectVoicePresence({
+    required String geohash,
+    required String displayName,
+    required int operation,
+  }) async {
+    final token = await _tokenStorage.readAccessToken();
+    if (_disposed || operation != _voiceOperation) return;
+    if (token == null || token.isEmpty) {
+      throw const CommsConnectionException(
+        'You must be signed in to join nearby voice.',
+      );
+    }
+
+    _disconnectVoicePresence();
+    _voiceGeohash = geohash;
+    _voicePresenceError = null;
+    final socket = io.io(
+      NetworkSettings.socialVoiceSocketUrl,
+      io.OptionBuilder()
+          .setTransports(['websocket'])
+          .enableForceNew()
+          .disableAutoConnect()
+          .setAuth({'token': token})
+          .setQuery({'geohash': geohash, 'displayName': displayName})
+          .build(),
+    );
+    _voicePresenceSocket = socket;
+    socket.on('connect', (_) {
+      if (!_isCurrentVoicePresenceSocket(socket)) return;
+      _voicePresenceError = null;
+      _notify();
+    });
+    socket.on('voice.peer_joined', _handleVoicePeerJoined);
+    socket.on('voice.peer_left', _handleVoicePeerLeft);
+    socket.on('voice.room_state', _handleVoiceRoomState);
+    socket.on('connect_error', (error) {
+      if (!_isCurrentVoicePresenceSocket(socket)) return;
+      _voicePresenceError = 'Nearby voice presence unavailable: $error';
+      _notify();
+    });
+    socket.on('disconnect', (reason) {
+      if (!_isCurrentVoicePresenceSocket(socket)) return;
+      _voicePresenceError =
+          'Nearby voice presence disconnected: ${reason ?? 'unknown reason'}';
+      _notify();
+    });
+    socket.connect();
+  }
+
+  bool _isCurrentVoicePresenceSocket(io.Socket socket) =>
+      !_disposed && identical(socket, _voicePresenceSocket);
+
+  void _handleVoicePeerJoined(dynamic data) {
+    final event = _asMap(data);
+    final userId = event?['userId'];
+    if (userId is! String || userId.isEmpty) {
+      _voicePresenceError = 'Nearby voice sent an invalid peer update.';
+      _notify();
+      return;
+    }
+    if (!_voicePeers.containsKey(userId)) _voicePeerCount++;
+    final displayName = event?['displayName'];
+    _voicePeers[userId] = displayName is String && displayName.isNotEmpty
+        ? displayName
+        : 'Nearby rider';
+    _notify();
+  }
+
+  void _handleVoicePeerLeft(dynamic data) {
+    final event = _asMap(data);
+    final userId = event?['userId'];
+    if (userId is! String || userId.isEmpty) {
+      _voicePresenceError = 'Nearby voice sent an invalid peer update.';
+      _notify();
+      return;
+    }
+    _voicePeers.remove(userId);
+    if (_voicePeerCount > 0) _voicePeerCount--;
+    _notify();
+  }
+
+  void _handleVoiceRoomState(dynamic data) {
+    final event = _asMap(data);
+    final peerCount = event?['peerCount'];
+    if (peerCount is! num || !peerCount.isFinite || peerCount < 0) {
+      _voicePresenceError = 'Nearby voice sent an invalid room state.';
+      _notify();
+      return;
+    }
+    _voicePeerCount = peerCount.toInt() > 0 ? peerCount.toInt() - 1 : 0;
+    _notify();
+  }
+
+  void _disconnectVoicePresence() {
+    final socket = _voicePresenceSocket;
+    _voicePresenceSocket = null;
+    socket?.dispose();
+    _voiceGeohash = null;
+    _voicePeerCount = 0;
+    _voicePeers.clear();
+    _voicePresenceError = null;
   }
 
   void _teardownSockets() {
@@ -579,15 +1051,69 @@ class CommsController extends ChangeNotifier {
     'stand down',
   };
 
-  bool _isUpsertType(String type) =>
-      _upsertTypes.contains(type) ||
-      type == 'gps-update' ||
-      type.startsWith('incident.') ||
-      type.startsWith('report.');
+  bool _isUpsertType(String type) => _upsertTypes.contains(type);
 
   void _applyEvent(String eventName, Map<String, dynamic> event) {
     final type = (event['type'] ?? event['event'] ?? eventName).toString();
     final payload = _asMap(event['data']) ?? event;
+
+    if (type == 'gps-update' ||
+        type == 'incident.tracking_updated' ||
+        type == 'report.status_changed') {
+      return;
+    }
+
+    if (type == 'incident.peer_nearby' || type == 'incident.wave_offer') {
+      final incidentId = payload['incidentId'];
+      if (incidentId is! String || incidentId.isEmpty) {
+        throw const FormatException('A dispatch update has no incident ID.');
+      }
+      _upsert({
+        'id': incidentId,
+        'status': 'NEEDS_HELP',
+        'needs_help': true,
+        'distance_meters': payload['distanceMeters'],
+        'location_label': payload['message']?.toString() ?? 'Emergency nearby',
+        'updated_at': DateTime.now().toIso8601String(),
+      });
+      _notify();
+      return;
+    }
+
+    if (type == 'incident.peer_stand_down') {
+      final incidentId = payload['incidentId'];
+      if (incidentId is String) {
+        _riders.remove(incidentId);
+        _lastSeen.remove(incidentId);
+        _notify();
+      }
+      return;
+    }
+
+    if (type.startsWith('incident.')) {
+      final incidentId = payload['incidentId'];
+      if (incidentId is! String || incidentId.isEmpty) {
+        throw const FormatException('An incident event has no incident ID.');
+      }
+      _upsert({
+        ...payload,
+        'id': incidentId,
+        if (payload['distanceMeters'] != null)
+          'distance_meters': payload['distanceMeters'],
+      });
+      _notify();
+      if (type == 'incident.created') {
+        unawaited(_refreshActiveChannel(waitForCreation: true));
+      } else if (type == 'incident.status_changed' &&
+          _terminalStatuses.contains(
+            NearbyRider.normalizeStatus(
+              NearbyRider.rawStatus({'status': payload['status']}),
+            ),
+          )) {
+        unawaited(_refreshActiveChannel());
+      }
+      return;
+    }
 
     switch (type) {
       case 'nearby_snapshot':
@@ -839,14 +1365,25 @@ class CommsController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _disconnectVoicePresence();
+    if (_voiceCallState != VoiceCallState.disconnected) {
+      ++_voiceOperation;
+      _voiceCallState = VoiceCallState.disconnected;
+      _voiceService.leave().catchError((Object error) {
+        debugPrint('Could not leave RealtimeKit voice during disposal: $error');
+      });
+    }
     _reconnectTimer?.cancel();
     _ticker?.cancel();
     _positionSub?.cancel();
     _positionSub = null;
     _teardownSockets();
+    _disconnectChannelSocket();
     super.dispose();
   }
 }
+
+enum VoiceCallState { disconnected, joining, joined, leaving }
 
 class CommsConnectionException implements Exception {
   const CommsConnectionException(this.message);

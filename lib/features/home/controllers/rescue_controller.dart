@@ -30,8 +30,10 @@ class RescueController extends ChangeNotifier {
   int _incidentEventVersion = 0;
   String? _activeIncidentId;
   String? _incidentStatus;
+  IncidentTrackingUpdatedEvent? _trackingUpdate;
   final List<RescueSocketSubscription> _incidentSubscriptions = [];
   StreamSubscription<void>? _connectedSubscription;
+  StreamSubscription<void>? _reconnectedSubscription;
   StreamSubscription<String?>? _disconnectedSubscription;
   StreamSubscription<Object>? _errorSubscription;
 
@@ -57,20 +59,33 @@ class RescueController extends ChangeNotifier {
     'CANCELLED' => 'The incident has been cancelled.',
     _ => 'Rescue response is being coordinated.',
   };
-  String get activeUnit => '';
-  String get activeUnitDetails => '';
-  String get activeUnitDistance => '';
+  String get activeUnit => _trackingUpdate == null
+      ? ''
+      : _trackingUpdate!.responderName ?? 'Responder';
+  String get activeUnitDetails {
+    final update = _trackingUpdate;
+    if (update == null) return '';
+    return 'ETA ${(update.etaSeconds / 60).ceil()} min';
+  }
+
+  String get activeUnitDistance {
+    final update = _trackingUpdate;
+    if (update == null) return '';
+    return update.distanceMeters < 1000
+        ? '${update.distanceMeters.round()} m'
+        : '${(update.distanceMeters / 1000).toStringAsFixed(1)} km';
+  }
 
   Future<void> initialize() async {
     if (_isInitialized || _isDisposed) return;
     _isInitialized = true;
 
-    _connectedSubscription = _socketService.onConnected.listen((_) {
-      _hasConnectionError = false;
-      _actionError = null;
-      _notifyIfAlive();
-      unawaited(_hydrateOpenIncident());
-    });
+    _connectedSubscription = _socketService.onConnected.listen(
+      _handleSocketReady,
+    );
+    _reconnectedSubscription = _socketService.onReconnected.listen(
+      _handleSocketReady,
+    );
     _disconnectedSubscription = _socketService.onDisconnected.listen((reason) {
       developer.log(
         'Rescue socket disconnected: $reason',
@@ -100,12 +115,11 @@ class RescueController extends ChangeNotifier {
 
       await _hydrateOpenIncident();
       if (_isDisposed) return;
-      final connection = _socketService.connect(accessToken: accessToken);
-      if (_isDisposed) return;
       _incidentSubscriptions
         ..add(_socketService.onIncidentCreated(_handleIncidentCreated))
-        ..add(_socketService.onStatusChanged(_handleStatusChanged));
-      await connection;
+        ..add(_socketService.onStatusChanged(_handleStatusChanged))
+        ..add(_socketService.onTrackingUpdated(_handleTrackingUpdated));
+      await _socketService.connect(accessToken: accessToken);
     } catch (error, stackTrace) {
       developer.log(
         'Could not initialize rescue socket updates',
@@ -118,10 +132,19 @@ class RescueController extends ChangeNotifier {
     }
   }
 
+  void _handleSocketReady(_) {
+    if (_isDisposed) return;
+    _hasConnectionError = false;
+    _actionError = null;
+    _notifyIfAlive();
+    unawaited(_hydrateOpenIncident());
+  }
+
   Future<void> previewIncident() async {
     _isRescueActive = true;
     _activeIncidentId = null;
     _incidentStatus = null;
+    _trackingUpdate = null;
     notifyListeners();
   }
 
@@ -131,6 +154,7 @@ class RescueController extends ChangeNotifier {
       _isRescueActive = true;
       _activeIncidentId = null;
       _incidentStatus = null;
+      _trackingUpdate = null;
       notifyListeners();
       // TODO(backend): Create a rescue request and stream responder updates.
     } finally {
@@ -156,6 +180,7 @@ class RescueController extends ChangeNotifier {
       if (_activeIncidentId == incidentId) {
         _incidentStatus = 'CANCELLED';
         _activeIncidentId = null;
+        _trackingUpdate = null;
         _isRescueActive = false;
       }
     } catch (error, stackTrace) {
@@ -175,7 +200,9 @@ class RescueController extends ChangeNotifier {
     _incidentEventVersion++;
     _activeIncidentId = event.incidentId;
     _incidentStatus = 'DETECTED';
+    _trackingUpdate = null;
     _isRescueActive = true;
+    _socketService.joinIncident(event.incidentId);
     notifyListeners();
   }
 
@@ -186,8 +213,15 @@ class RescueController extends ChangeNotifier {
     _incidentStatus = event.status;
     if (event.status == 'RESOLVED' || event.status == 'CANCELLED') {
       _activeIncidentId = null;
+      _trackingUpdate = null;
       _isRescueActive = false;
     }
+    notifyListeners();
+  }
+
+  void _handleTrackingUpdated(IncidentTrackingUpdatedEvent event) {
+    if (event.incidentId != _activeIncidentId) return;
+    _trackingUpdate = event;
     notifyListeners();
   }
 
@@ -201,6 +235,7 @@ class RescueController extends ChangeNotifier {
         if (_activeIncidentId != null) {
           _activeIncidentId = null;
           _incidentStatus = null;
+          _trackingUpdate = null;
           _isRescueActive = false;
           notifyListeners();
         }
@@ -208,6 +243,10 @@ class RescueController extends ChangeNotifier {
       }
 
       final incident = incidents.first;
+      for (final openIncident in incidents) {
+        _socketService.joinIncident(openIncident.id);
+      }
+      if (_activeIncidentId != incident.id) _trackingUpdate = null;
       _activeIncidentId = incident.id;
       _incidentStatus = incident.status;
       _isRescueActive = true;
@@ -241,6 +280,7 @@ class RescueController extends ChangeNotifier {
       subscription.cancel();
     }
     unawaited(_connectedSubscription?.cancel());
+    unawaited(_reconnectedSubscription?.cancel());
     unawaited(_disconnectedSubscription?.cancel());
     unawaited(_errorSubscription?.cancel());
     if (_ownsSocketService) _socketService.dispose();

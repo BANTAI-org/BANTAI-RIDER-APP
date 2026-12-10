@@ -14,15 +14,15 @@ import '../../core/constants/network_settings.dart';
 class RescueSocketEventNames {
   RescueSocketEventNames._();
 
-  static const incidentCreated        = 'incident.created';
-  static const statusChanged          = 'incident.status_changed';
-  static const threatLevelChanged     = 'incident.threat_level_changed';
-  static const verified               = 'incident.verified';
-  static const escalated              = 'incident.escalated';
-  static const peerResponded          = 'incident.peer_responded';
-  static const peerStandDown          = 'incident.peer_stand_down';
-  static const peerNearby             = 'incident.peer_nearby';
-  static const trackingUpdated        = 'incident.tracking_updated';
+  static const incidentCreated = 'incident.created';
+  static const statusChanged = 'incident.status_changed';
+  static const threatLevelChanged = 'incident.threat_level_changed';
+  static const verified = 'incident.verified';
+  static const escalated = 'incident.escalated';
+  static const peerResponded = 'incident.peer_responded';
+  static const peerStandDown = 'incident.peer_stand_down';
+  static const peerNearby = 'incident.peer_nearby';
+  static const trackingUpdated = 'incident.tracking_updated';
 }
 
 // ───────────────────────────────────────────────────────────────
@@ -41,10 +41,7 @@ class RescueLocation {
     final lng = raw['longitude'];
     final lat = raw['latitude'];
     if (lng is! num || lat is! num) return null;
-    return RescueLocation(
-      longitude: lng.toDouble(),
-      latitude: lat.toDouble(),
-    );
+    return RescueLocation(longitude: lng.toDouble(), latitude: lat.toDouble());
   }
 }
 
@@ -269,7 +266,8 @@ class IncidentPeerStandDownEvent {
       incidentId: id,
       peerDriverId: peerId,
       reason: reason,
-      updatedAt: _asString(raw['updatedAt']) ?? DateTime.now().toIso8601String(),
+      updatedAt:
+          _asString(raw['updatedAt']) ?? DateTime.now().toIso8601String(),
     );
   }
 }
@@ -289,10 +287,7 @@ class IncidentPeerNearbyEvent {
     final id = _asString(raw['incidentId']);
     final dist = _asDouble(raw['distanceMeters']);
     if (id == null || dist == null) return null;
-    return IncidentPeerNearbyEvent(
-      incidentId: id,
-      distanceMeters: dist,
-    );
+    return IncidentPeerNearbyEvent(incidentId: id, distanceMeters: dist);
   }
 }
 
@@ -327,10 +322,10 @@ class IncidentTrackingUpdatedEvent {
       responderName: _asString(raw['responderName']),
       distanceMeters: _asDouble(raw['distanceMeters']) ?? 0,
       etaSeconds: _asInt(raw['etaSeconds']) ?? 0,
-      lastSeenAt: _asString(raw['lastSeenAt']) ??
-          DateTime.now().toIso8601String(),
-      computedAt: _asString(raw['computedAt']) ??
-          DateTime.now().toIso8601String(),
+      lastSeenAt:
+          _asString(raw['lastSeenAt']) ?? DateTime.now().toIso8601String(),
+      computedAt:
+          _asString(raw['computedAt']) ?? DateTime.now().toIso8601String(),
     );
   }
 }
@@ -359,33 +354,32 @@ class RescueSocketSubscription {
 
 class RescueSocketService {
   RescueSocketService({String? socketUrl})
-      : _socketUrl = socketUrl ?? NetworkSettings.incidentSocketUrl;
+    : _socketUrl = socketUrl ?? NetworkSettings.incidentSocketUrl;
 
   final String _socketUrl;
 
   io.Socket? _socket;
   bool _disposed = false;
+  bool _hasConnected = false;
 
-  final _connectedController   = StreamController<void>.broadcast();
+  final _connectedController = StreamController<void>.broadcast();
   final _reconnectedController = StreamController<void>.broadcast();
   final _disconnectedController = StreamController<String?>.broadcast();
   final _reconnectingController = StreamController<int>.broadcast();
-  final _errorController        = StreamController<Object>.broadcast();
+  final _errorController = StreamController<Object>.broadcast();
 
   // ── Introspection ────────────────────────────────────────────
-  bool   get isConnected  => _socket?.connected ?? false;
-  String? get socketId    => _socket?.id;
-  bool   get isDisposed   => _disposed;
+  bool get isConnected => _socket?.connected ?? false;
+  String? get socketId => _socket?.id;
+  bool get isDisposed => _disposed;
 
   // ── Lifecycle streams ────────────────────────────────────────
 
-  /// Fires the first time the socket connects, and every time a
-  /// reconnect succeeds. **The controller should re-`GET /incidents/all`
-  /// inside this callback** — the server does NOT replay
-  /// `incident.tracking_updated` or re-join `incident:<id>` after a
-  /// reconnect, so any incident created while offline is invisible
-  /// to the socket until REST re-hydrates it.
+  /// Fires once for the initial connection. On reconnect, listen to
+  /// [onReconnected] and re-hydrate active incidents and their rooms.
   Stream<void> get onConnected => _connectedController.stream;
+
+  /// Fires after each successful reconnection.
   Stream<void> get onReconnected => _reconnectedController.stream;
   Stream<String?> get onDisconnected => _disconnectedController.stream;
   Stream<int> get onReconnecting => _reconnectingController.stream;
@@ -398,6 +392,7 @@ class RescueSocketService {
       throw StateError('RescueSocketService has been disposed');
     }
     _teardownSocket();
+    _hasConnected = false;
 
     final socket = io.io(
       _socketUrl,
@@ -417,7 +412,14 @@ class RescueSocketService {
         'rescue socket connected (id=${socket.id})',
         name: 'RescueSocketService',
       );
-      if (!_connectedController.isClosed) _connectedController.add(null);
+      if (_hasConnected) {
+        if (!_reconnectedController.isClosed) {
+          _reconnectedController.add(null);
+        }
+      } else {
+        _hasConnected = true;
+        if (!_connectedController.isClosed) _connectedController.add(null);
+      }
     });
 
     socket.onDisconnect((reason) {
@@ -431,11 +433,7 @@ class RescueSocketService {
     });
 
     socket.onReconnect((_) {
-      developer.log(
-        'rescue socket reconnected',
-        name: 'RescueSocketService',
-      );
-      if (!_reconnectedController.isClosed) _reconnectedController.add(null);
+      developer.log('rescue socket reconnected', name: 'RescueSocketService');
     });
 
     socket.onReconnectAttempt((attempt) {
@@ -453,6 +451,12 @@ class RescueSocketService {
     });
 
     socket.connect();
+  }
+
+  void joinIncident(String incidentId) {
+    final socket = _socket;
+    if (socket == null || !socket.connected) return;
+    socket.emit('incident:join', {'incidentId': incidentId});
   }
 
   void disconnect() {
@@ -625,4 +629,4 @@ class RescueSocketService {
 
 String? _asString(dynamic v) => v is String ? v : null;
 double? _asDouble(dynamic v) => v is num ? v.toDouble() : null;
-int?    _asInt(dynamic v)    => v is num ? v.toInt()    : null;
+int? _asInt(dynamic v) => v is num ? v.toInt() : null;

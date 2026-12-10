@@ -30,6 +30,8 @@
 	<string>Use Face ID to unlock your rider account.</string>
 	<key>NSCameraUsageDescription</key>
 	<string>Use the camera to view and scan your paired BANTAI device.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Use the microphone to speak with responders in an active incident voice call.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Connect to your BANTAI Pi camera on the local network.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
