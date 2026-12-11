@@ -6,8 +6,6 @@ import 'package:bantai_rider_app/domain/entities/pi_health_data.dart';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 
-
-
 class ScanCameraWidget extends StatelessWidget {
   const ScanCameraWidget({
     super.key,
@@ -19,8 +17,6 @@ class ScanCameraWidget extends StatelessWidget {
     required this.piHealth,
     required this.healthCheckIntervalSeconds,
     required this.onRefreshPiStream,
-    required this.isDownloading,
-    required this.onDownloadClip,
   });
 
   final String? piCameraBaseUrl;
@@ -31,8 +27,6 @@ class ScanCameraWidget extends StatelessWidget {
   final PiHealthData? piHealth;
   final int healthCheckIntervalSeconds;
   final Future<void> Function() onRefreshPiStream;
-  final bool isDownloading;
-  final VoidCallback onDownloadClip;
 
   @override
   Widget build(BuildContext context) {
@@ -75,11 +69,6 @@ class ScanCameraWidget extends StatelessWidget {
             'BANTAI Pi Camera $piCameraIndex',
             style: const TextStyle(color: Color(0xFF85868E), fontSize: 12),
           ),
-        ),
-        const SizedBox(height: 22),
-        _OfflineFootageCard(
-          isDownloading: isDownloading,
-          onDownloadClip: onDownloadClip,
         ),
       ],
     );
@@ -253,8 +242,8 @@ class _PiOfflinePlaceholder extends StatelessWidget {
             const SizedBox(height: 10),
             Text(
               isChecking
-                  ? 'Checking for the BANTAI Pi...'
-                  : 'No BANTAI Pi found. Retrying every $intervalSeconds seconds.',
+                  ? 'Searching local network for BANTAI Pi...'
+                  : 'Pi not found. Connect your phone to the BANTAI Pi hotspot, then check again. Automatic retry every $intervalSeconds seconds.',
               textAlign: TextAlign.center,
               style: const TextStyle(color: Color(0xFFD5D5D8), fontSize: 13),
             ),
@@ -583,103 +572,6 @@ class _PreviewPill extends StatelessWidget {
             fontWeight: FontWeight.w600,
           ),
         ),
-      ),
-    );
-  }
-}
-
-class _OfflineFootageCard extends StatelessWidget {
-  const _OfflineFootageCard({
-    required this.isDownloading,
-    required this.onDownloadClip,
-  });
-
-  final bool isDownloading;
-  final VoidCallback onDownloadClip;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.fromLTRB(16, 16, 16, 14),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        border: Border.all(color: const Color(0xFFE1E1E5)),
-        borderRadius: BorderRadius.circular(12),
-        boxShadow: const [
-          BoxShadow(
-            color: Color(0x08000000),
-            blurRadius: 8,
-            offset: Offset(0, 3),
-          ),
-        ],
-      ),
-      child: Column(
-        children: [
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Padding(
-                padding: EdgeInsets.only(top: 1),
-                child: Icon(
-                  Icons.download_outlined,
-                  size: 20,
-                  color: Color(0xFF8A8B91),
-                ),
-              ),
-              const SizedBox(width: 9),
-              const Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'Save Offline Footage',
-                      style: TextStyle(
-                        fontSize: 15,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                    SizedBox(height: 4),
-                    Text(
-                      'Available when a connection drop is detected',
-                      style: TextStyle(color: Color(0xFF96979D), fontSize: 12),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 14),
-          SizedBox(
-            width: double.infinity,
-            height: 46,
-            child: FilledButton.icon(
-              onPressed: isDownloading ? null : onDownloadClip,
-              icon: isDownloading
-                  ? const SizedBox(
-                      width: 16,
-                      height: 16,
-                      child: CircularProgressIndicator(strokeWidth: 1.5),
-                    )
-                  : const Icon(Icons.download_outlined, size: 18),
-              label: Text(
-                isDownloading ? 'Downloading...' : 'Download Buffered Clip',
-              ),
-              style: FilledButton.styleFrom(
-                backgroundColor: const Color(0xFFE7E7E9),
-                foregroundColor: const Color(0xFF85868B),
-                disabledBackgroundColor: const Color(0xFFE7E7E9),
-                disabledForegroundColor: const Color(0xFF85868B),
-                textStyle: const TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w500,
-                ),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(17),
-                ),
-              ),
-            ),
-          ),
-        ],
       ),
     );
   }

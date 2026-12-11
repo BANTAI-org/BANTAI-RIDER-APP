@@ -26,6 +26,12 @@ class AuthRemoteDataSource {
     return AuthTokensModel.fromJson(response);
   }
 
+  Future<void> linkGoogleAccount({required String idToken}) async {
+    await _apiClient.post(NetworkSettings.linkGooglePath, {
+      'idToken': idToken,
+    });
+  }
+
   Future<void> otpSend({required String contactNumber}) async {
     await _apiClient.post(NetworkSettings.otpSendPath, {
       'm_number': contactNumber,

@@ -60,10 +60,7 @@ class SosRepositoryImpl implements SosRepository {
   }
 
   @override
-  Future<void> changeDuty({
-    required String dutyStatus,
-    int? shiftHours,
-  }) {
+  Future<void> changeDuty({required String dutyStatus, int? shiftHours}) {
     return _remoteDataSource.changeDuty(
       dutyStatus: dutyStatus,
       shiftHours: shiftHours,

@@ -1,6 +1,8 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter_tts/flutter_tts.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../../core/network/api_client.dart';
 import '../../auth/screens/login.dart';
@@ -142,7 +144,8 @@ class _ProfilePageState extends State<ProfilePage> {
                         title: 'Edit profile information',
                         onTap: () => Navigator.of(context).push(
                           MaterialPageRoute(
-                            builder: (_) => EditProfilePage(controller: _controller),
+                            builder: (_) =>
+                                EditProfilePage(controller: _controller),
                           ),
                         ),
                       ),
@@ -208,15 +211,106 @@ class _ProfilePageState extends State<ProfilePage> {
   }
 }
 
-class ProfileSettingsPage extends StatelessWidget {
+class ProfileSettingsPage extends StatefulWidget {
   const ProfileSettingsPage({super.key, required this.controller});
 
   final ProfileController controller;
 
   @override
+  State<ProfileSettingsPage> createState() => _ProfileSettingsPageState();
+}
+
+class _ProfileSettingsPageState extends State<ProfileSettingsPage> {
+  static const _ttsEnabledKey = 'settings_tts_enabled';
+  static const _audioInputKey = 'settings_audio_input';
+  static const _audioOutputKey = 'settings_audio_output';
+  static const _appVolumeKey = 'settings_app_volume';
+
+  final FlutterTts _tts = FlutterTts();
+  bool _ttsEnabled = true;
+  String _audioInput = 'Phone microphone';
+  String _audioOutput = 'Phone speaker';
+  double _appVolume = 1;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_loadAudioSettings());
+  }
+
+  Future<void> _loadAudioSettings() async {
+    final prefs = await SharedPreferences.getInstance();
+    if (!mounted) return;
+    setState(() {
+      _ttsEnabled = prefs.getBool(_ttsEnabledKey) ?? true;
+      _audioInput = prefs.getString(_audioInputKey) ?? 'Phone microphone';
+      _audioOutput = prefs.getString(_audioOutputKey) ?? 'Phone speaker';
+      _appVolume = prefs.getDouble(_appVolumeKey) ?? 1;
+    });
+    await _tts.setVolume(_appVolume);
+  }
+
+  Future<void> _saveAudioSettings() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_ttsEnabledKey, _ttsEnabled);
+    await prefs.setString(_audioInputKey, _audioInput);
+    await prefs.setString(_audioOutputKey, _audioOutput);
+    await prefs.setDouble(_appVolumeKey, _appVolume);
+  }
+
+  Future<void> _chooseAudioDevice({required bool input}) async {
+    final options = input
+        ? ['Phone microphone', 'Bluetooth headset microphone']
+        : ['Phone speaker', 'Bluetooth audio device', 'Wired headphones'];
+    final choice = await showModalBottomSheet<String>(
+      context: context,
+      builder: (context) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Padding(
+              padding: const EdgeInsets.all(16),
+              child: Text(input ? 'Choose audio input' : 'Choose audio output'),
+            ),
+            ...options.map(
+              (option) => ListTile(
+                title: Text(option),
+                trailing: option == (input ? _audioInput : _audioOutput)
+                    ? const Icon(Icons.check)
+                    : null,
+                onTap: () => Navigator.pop(context, option),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (choice == null || !mounted) return;
+    setState(() {
+      if (input) {
+        _audioInput = choice;
+      } else {
+        _audioOutput = choice;
+      }
+    });
+    await _saveAudioSettings();
+  }
+
+  Future<void> _previewTts() async {
+    await _tts.setVolume(_appVolume);
+    await _tts.speak('Voice alerts are enabled.');
+  }
+
+  @override
+  void dispose() {
+    unawaited(_tts.stop());
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: controller,
+      listenable: widget.controller,
       builder: (context, child) => Scaffold(
         backgroundColor: const Color(0xFFF5F5FA),
         body: SafeArea(
@@ -224,22 +318,59 @@ class ProfileSettingsPage extends StatelessWidget {
             padding: const EdgeInsets.fromLTRB(20, 10, 20, 28),
             children: [
               ProfileSettingsHeader(onBack: Navigator.of(context).pop),
-              const _SectionLabel('Hands-Free Audio'),
+              const _SectionLabel('Phone Audio'),
               const SizedBox(height: 6),
               ProfileSectionCard(
                 children: [
-                  const _VolumeSetting(),
-                  ProfileSettingSwitchTile(
-                    title: 'Announce responder ETA updates',
-                    subtitle: 'Every 30 seconds while help is in route',
-                    value: controller.announceResponderEta,
-                    onChanged: controller.setAnnounceResponderEta,
+                  SwitchListTile.adaptive(
+                    secondary: const Icon(Icons.record_voice_over_outlined),
+                    title: const Text('Text-to-speech alerts'),
+                    subtitle: const Text('Speak app alerts aloud'),
+                    value: _ttsEnabled,
+                    onChanged: (enabled) async {
+                      setState(() => _ttsEnabled = enabled);
+                      await _saveAudioSettings();
+                      if (enabled) {
+                        await _previewTts();
+                      } else {
+                        await _tts.stop();
+                      }
+                    },
                   ),
-                  ProfileSettingSwitchTile(
-                    title: 'Auto-connect Bluetooth headset',
-                    subtitle: 'Cardo Freecom 4',
-                    value: controller.autoConnectHeadset,
-                    onChanged: controller.setAutoConnectHeadset,
+                  ListTile(
+                    leading: const Icon(Icons.mic_none_outlined),
+                    title: const Text('Audio input'),
+                    subtitle: Text(_audioInput),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: () => _chooseAudioDevice(input: true),
+                  ),
+                  ListTile(
+                    leading: const Icon(Icons.bluetooth_audio),
+                    title: const Text('Audio output'),
+                    subtitle: Text(_audioOutput),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: () => _chooseAudioDevice(input: false),
+                  ),
+                  ListTile(
+                    leading: const Icon(Icons.volume_up_outlined),
+                    title: const Text('App voice volume'),
+                    subtitle: Slider(
+                      value: _appVolume,
+                      onChanged: (volume) {
+                        setState(() => _appVolume = volume);
+                        unawaited(_tts.setVolume(volume));
+                      },
+                      onChangeEnd: (_) => unawaited(_saveAudioSettings()),
+                    ),
+                    trailing: Text('${(_appVolume * 100).round()}%'),
+                  ),
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: TextButton.icon(
+                      onPressed: _ttsEnabled ? _previewTts : null,
+                      icon: const Icon(Icons.play_arrow),
+                      label: const Text('Test voice'),
+                    ),
                   ),
                 ],
               ),
@@ -265,7 +396,7 @@ class ProfileSettingsPage extends StatelessWidget {
               const SizedBox(height: 9),
               const Center(
                 child: Text(
-                  'B.A.N.T.A.I. Driver 2.4.1 · P1 firmware 2.4.1',
+                  'B.A.N.T.A.I. Driver',
                   style: TextStyle(color: Color(0xFF9B9CA2), fontSize: 9),
                 ),
               ),
@@ -293,41 +424,6 @@ class _SectionLabel extends StatelessWidget {
           fontSize: 9,
           letterSpacing: 0.8,
         ),
-      ),
-    );
-  }
-}
-
-class _VolumeSetting extends StatelessWidget {
-  const _VolumeSetting();
-
-  @override
-  Widget build(BuildContext context) {
-    return const Padding(
-      padding: EdgeInsets.fromLTRB(11, 10, 11, 7),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text('Voice alert volume', style: TextStyle(fontSize: 12)),
-          SizedBox(height: 4),
-          Row(
-            children: [
-              Icon(Icons.volume_down_outlined, size: 15, color: Colors.grey),
-              SizedBox(width: 4),
-              Expanded(
-                child: Slider(
-                  value: 0.28,
-                  onChanged: null,
-                  activeColor: Color(0xFFE6001A),
-                ),
-              ),
-            ],
-          ),
-          Text(
-            'Emergency announcements always override this level and your music.',
-            style: TextStyle(color: Color(0xFF8C8D93), fontSize: 9),
-          ),
-        ],
       ),
     );
   }

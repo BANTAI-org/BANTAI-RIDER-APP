@@ -7,6 +7,21 @@ class CommsRemoteDataSource {
 
   final ApiClient _api;
 
+  Future<String> getRiderDisplayName() async {
+    final profile = await _api.get(NetworkSettings.profilePath);
+    final parts = [profile['f_name'], profile['m_name'], profile['l_name']]
+        .whereType<String>()
+        .map((part) => part.trim())
+        .where((part) => part.isNotEmpty)
+        .toList(growable: false);
+    return parts.isEmpty ? 'Rider' : parts.join(' ');
+  }
+
+  Future<String?> getRiderId() async {
+    final profile = await _api.get(NetworkSettings.profilePath);
+    return profile['id'] is String ? profile['id'] as String : null;
+  }
+
   Future<ActiveCommsChannel?> getActiveChannel() async {
     final json = await _api.getNullableMap(
       NetworkSettings.activeCommsChannelPath,
@@ -14,19 +29,54 @@ class CommsRemoteDataSource {
     return json == null ? null : ActiveCommsChannel.fromJson(json);
   }
 
+  Future<IncidentVoiceCredentials> joinIncidentVoice({
+    required String incidentId,
+    required String displayName,
+  }) async {
+    final json = await _api.post(
+      NetworkSettings.incidentCommsJoinPath(incidentId),
+      {'displayName': displayName},
+    );
+    return IncidentVoiceCredentials.fromJson(json);
+  }
+
+  Future<IncidentMicRequest> requestIncidentMicrophone({
+    required String channelId,
+    String mode = 'PTT',
+  }) async {
+    final response = await _api.post(
+      NetworkSettings.commsRadioRequestPath(channelId),
+      {'mode': mode},
+    );
+    return IncidentMicRequest.fromJson(response);
+  }
+
+  Future<void> releaseIncidentMicrophone({
+    required String channelId,
+    required String queueId,
+  }) async {
+    await _api.post(NetworkSettings.commsRadioReleasePath(channelId), {
+      'queueId': queueId,
+    });
+  }
+
+  Future<List<RadioQueueEntry>> getIncidentRadioQueue(String channelId) async {
+    final json = await _api.getList(
+      NetworkSettings.commsRadioQueuePath(channelId),
+    );
+    return json.map(RadioQueueEntry.fromJson).toList(growable: false);
+  }
+
   Future<SocialVoiceRoomCredentials> joinSocialVoiceRoom({
     required double latitude,
     required double longitude,
     required String displayName,
   }) async {
-    final json = await _api.post(
-      NetworkSettings.socialVoiceJoinPath,
-      {
-        'latitude': latitude,
-        'longitude': longitude,
-        'displayName': displayName,
-      },
-    );
+    final json = await _api.post(NetworkSettings.socialVoiceJoinPath, {
+      'latitude': latitude,
+      'longitude': longitude,
+      'displayName': displayName,
+    });
     return SocialVoiceRoomCredentials.fromJson(json);
   }
 

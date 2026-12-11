@@ -45,10 +45,7 @@ class RiderRemoteDataSource {
     await _api.post(NetworkSettings.cancelIncidentPath(incidentId), {});
   }
 
-  Future<void> changeDuty({
-    required String dutyStatus,
-    int? shiftHours,
-  }) async {
+  Future<void> changeDuty({required String dutyStatus, int? shiftHours}) async {
     await _api.patch(NetworkSettings.changeDutyPath, {
       'duty_status': dutyStatus,
       if (dutyStatus == 'on_duty' && shiftHours != null)

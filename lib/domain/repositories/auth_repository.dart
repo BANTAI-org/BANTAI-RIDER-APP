@@ -6,6 +6,8 @@ abstract interface class AuthRepository {
 
   Future<AuthTokens> loginWithGoogle({required String idToken});
 
+  Future<void> linkGoogleAccount({required String idToken});
+
   Future<void> otpSend({required String contactNumber});
 
   Future<void> otpSignupVerification({

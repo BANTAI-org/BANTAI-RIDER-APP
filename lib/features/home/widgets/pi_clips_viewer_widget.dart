@@ -1,11 +1,8 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:bantai_rider_app/domain/entities/pi_clip_data.dart';
 import 'package:flutter/material.dart';
 import 'package:video_player/video_player.dart';
-import 'package:path_provider/path_provider.dart';
-import 'package:http/http.dart' as http;
 
 class PiClipsViewerWidget extends StatefulWidget {
   const PiClipsViewerWidget({
@@ -13,7 +10,10 @@ class PiClipsViewerWidget extends StatefulWidget {
     required this.clips,
     required this.isLoading,
     required this.error,
+    required this.isPiOnline,
+    required this.isPiChecking,
     required this.onRefresh,
+    required this.onCheckPi,
     required this.onDownloadClip,
     required this.onDeleteClip,
     required this.getStreamUrl,
@@ -22,7 +22,10 @@ class PiClipsViewerWidget extends StatefulWidget {
   final List<PiClipData> clips;
   final bool isLoading;
   final String? error;
+  final bool isPiOnline;
+  final bool isPiChecking;
   final VoidCallback onRefresh;
+  final Future<void> Function() onCheckPi;
   final Future<void> Function(PiClipData clip) onDownloadClip;
   final Future<void> Function(PiClipData clip) onDeleteClip;
   final Future<String> Function(String filename) getStreamUrl;
@@ -62,7 +65,7 @@ class _PiClipsViewerWidgetState extends State<PiClipsViewerWidget> {
       final streamUrl = await widget.getStreamUrl(clip.filename);
       final controller = VideoPlayerController.networkUrl(Uri.parse(streamUrl));
       await controller.initialize();
-      
+
       if (mounted) {
         setState(() {
           _videoController = controller;
@@ -143,26 +146,34 @@ class _PiClipsViewerWidgetState extends State<PiClipsViewerWidget> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            const Text(
-              'Recorded Clips',
-              style: TextStyle(
-                color: Color(0xFF92939B),
-                fontSize: 13,
-                letterSpacing: 0.8,
+            const Expanded(
+              child: Text(
+                'Recorded Clips',
+                style: TextStyle(
+                  color: Color(0xFF92939B),
+                  fontSize: 13,
+                  letterSpacing: 0.8,
+                ),
               ),
             ),
             if (widget.clips.isNotEmpty)
-              TextButton.icon(
-                onPressed: widget.isLoading ? null : widget.onRefresh,
-                icon: const Icon(Icons.refresh, size: 16),
-                label: Text('${widget.clips.length} clips'),
-                style: TextButton.styleFrom(
-                  foregroundColor: const Color(0xFF20D46D),
-                  visualDensity: VisualDensity.compact,
-                ),
+              Text(
+                '${widget.clips.length} clips',
+                style: const TextStyle(color: Color(0xFF85868E), fontSize: 12),
               ),
+            IconButton(
+              tooltip: 'Refresh clips',
+              onPressed: widget.isLoading ? null : widget.onRefresh,
+              icon: widget.isLoading
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.refresh, size: 20),
+              color: const Color(0xFF20D46D),
+            ),
           ],
         ),
         const SizedBox(height: 12),
@@ -173,41 +184,33 @@ class _PiClipsViewerWidgetState extends State<PiClipsViewerWidget> {
               child: CircularProgressIndicator(color: Color(0xFF20D46D)),
             ),
           )
-        else if (widget.error != null)
-          _ErrorCard(
-            message: widget.error!,
-            onRetry: widget.onRefresh,
+        else if (!widget.isPiOnline)
+          _PiOfflineClipsCard(
+            isChecking: widget.isPiChecking,
+            onCheckPi: widget.onCheckPi,
           )
+        else if (widget.error != null)
+          _ErrorCard(message: widget.error!, onRetry: widget.onRefresh)
         else if (widget.clips.isEmpty)
           _EmptyClipsCard(onRefresh: widget.onRefresh)
-        else
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Expanded(
-                flex: 2,
-                child: _ClipsList(
-                  clips: widget.clips,
-                  selectedClip: _selectedClip,
-                  downloadingClips: _downloadingClips,
-                  downloadProgress: _downloadProgress,
-                  onSelect: _selectClip,
-                  onDownload: _handleDownload,
-                  onDelete: _handleDelete,
-                ),
-              ),
-              const SizedBox(width: 16),
-              Expanded(
-                flex: 3,
-                child: _VideoPlayer(
-                  clip: _selectedClip,
-                  controller: _videoController,
-                  isInitializing: _isInitializingVideo,
-                  error: _videoError,
-                ),
-              ),
-            ],
+        else ...[
+          _VideoPlayer(
+            clip: _selectedClip,
+            controller: _videoController,
+            isInitializing: _isInitializingVideo,
+            error: _videoError,
           ),
+          const SizedBox(height: 14),
+          _ClipsList(
+            clips: widget.clips,
+            selectedClip: _selectedClip,
+            downloadingClips: _downloadingClips,
+            downloadProgress: _downloadProgress,
+            onSelect: _selectClip,
+            onDownload: _handleDownload,
+            onDelete: _handleDelete,
+          ),
+        ],
       ],
     );
   }
@@ -239,15 +242,17 @@ class _ClipsList extends StatelessWidget {
   }
 
   String _formatDate(double timestamp) {
-    final date = DateTime.fromMillisecondsSinceEpoch((timestamp * 1000).toInt());
+    final date = DateTime.fromMillisecondsSinceEpoch(
+      (timestamp * 1000).toInt(),
+    );
     return '${date.year}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')} '
-           '${date.hour.toString().padLeft(2, '0')}:${date.minute.toString().padLeft(2, '0')}';
+        '${date.hour.toString().padLeft(2, '0')}:${date.minute.toString().padLeft(2, '0')}';
   }
 
   @override
   Widget build(BuildContext context) {
     return Container(
-      constraints: const BoxConstraints(maxHeight: 300),
+      constraints: const BoxConstraints(maxHeight: 340),
       decoration: BoxDecoration(
         color: Colors.white,
         border: Border.all(color: const Color(0xFFE1E1E5)),
@@ -255,97 +260,111 @@ class _ClipsList extends StatelessWidget {
       ),
       child: ListView.separated(
         shrinkWrap: true,
+        physics: const ClampingScrollPhysics(),
         padding: const EdgeInsets.all(8),
         itemCount: clips.length,
-        separatorBuilder: (_, __) => const Divider(height: 1),
+        separatorBuilder: (_, _) => const Divider(height: 1),
         itemBuilder: (context, index) {
           final clip = clips[index];
           final isSelected = selectedClip == clip;
           final isDownloading = downloadingClips[clip.filename] == true;
           final progress = downloadProgress[clip.filename];
 
-          return InkWell(
-            onTap: () => onSelect(clip),
-            borderRadius: BorderRadius.circular(8),
-            child: Container(
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: isSelected ? const Color(0xFFE8F5E9) : null,
-                borderRadius: BorderRadius.circular(8),
-              ),
-              child: Row(
-                children: [
-                  Icon(
-                    Icons.videocam,
-                    size: 20,
-                    color: isSelected ? const Color(0xFF20D46D) : const Color(0xFF85868E),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          clip.filename,
-                          style: TextStyle(
-                            fontSize: 13,
-                            fontWeight: isSelected ? FontWeight.w600 : FontWeight.w400,
-                          ),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                        const SizedBox(height: 2),
-                        Text(
-                          '${_formatSize(clip.size)} · ${_formatDate(clip.createdAt)}',
-                          style: const TextStyle(
-                            color: Color(0xFF85868E),
-                            fontSize: 11,
-                          ),
-                        ),
-                      ],
+          return Material(
+            color: Colors.transparent,
+            child: InkWell(
+              onTap: () => onSelect(clip),
+              borderRadius: BorderRadius.circular(8),
+              child: Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 12,
+                ),
+                decoration: BoxDecoration(
+                  color: isSelected ? const Color(0xFFE8F5E9) : null,
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Row(
+                  children: [
+                    Icon(
+                      Icons.videocam,
+                      size: 20,
+                      color: isSelected
+                          ? const Color(0xFF20D46D)
+                          : const Color(0xFF85868E),
                     ),
-                  ),
-                  if (isDownloading && progress != null)
-                    SizedBox(
-                      width: 20,
-                      height: 20,
-                      child: CircularProgressIndicator(
-                        value: progress,
-                        strokeWidth: 2,
-                        color: const Color(0xFF20D46D),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            clip.filename,
+                            style: TextStyle(
+                              fontSize: 13,
+                              fontWeight: isSelected
+                                  ? FontWeight.w600
+                                  : FontWeight.w400,
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            '${_formatSize(clip.size)} · ${_formatDate(clip.createdAt)}',
+                            style: const TextStyle(
+                              color: Color(0xFF85868E),
+                              fontSize: 11,
+                            ),
+                          ),
+                        ],
                       ),
-                    )
-                  else
-                    PopupMenuButton<String>(
-                      icon: const Icon(Icons.more_vert, size: 18),
-                      onSelected: (value) {
-                        if (value == 'download') onDownload(clip);
-                        if (value == 'delete') onDelete(clip);
-                      },
-                      itemBuilder: (context) => [
-                        const PopupMenuItem(
-                          value: 'download',
-                          child: Row(
-                            children: [
-                              Icon(Icons.download, size: 18),
-                              SizedBox(width: 8),
-                              Text('Download'),
-                            ],
-                          ),
-                        ),
-                        const PopupMenuItem(
-                          value: 'delete',
-                          child: Row(
-                            children: [
-                              Icon(Icons.delete, size: 18, color: Colors.red),
-                              SizedBox(width: 8),
-                              Text('Delete', style: TextStyle(color: Colors.red)),
-                            ],
-                          ),
-                        ),
-                      ],
                     ),
-                ],
+                    if (isDownloading && progress != null)
+                      SizedBox(
+                        width: 20,
+                        height: 20,
+                        child: CircularProgressIndicator(
+                          value: progress,
+                          strokeWidth: 2,
+                          color: const Color(0xFF20D46D),
+                        ),
+                      )
+                    else
+                      PopupMenuButton<String>(
+                        icon: const Icon(Icons.more_vert, size: 18),
+                        onSelected: (value) {
+                          if (value == 'download') onDownload(clip);
+                          if (value == 'delete') onDelete(clip);
+                        },
+                        itemBuilder: (context) => [
+                          const PopupMenuItem(
+                            value: 'download',
+                            child: Row(
+                              children: [
+                                Icon(Icons.download, size: 18),
+                                SizedBox(width: 8),
+                                Text('Download'),
+                              ],
+                            ),
+                          ),
+                          const PopupMenuItem(
+                            value: 'delete',
+                            child: Row(
+                              children: [
+                                Icon(Icons.delete, size: 18, color: Colors.red),
+                                SizedBox(width: 8),
+                                Text(
+                                  'Delete',
+                                  style: TextStyle(color: Colors.red),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                  ],
+                ),
               ),
             ),
           );
@@ -419,12 +438,19 @@ class _VideoPlayer extends StatelessWidget {
             child: Column(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                const Icon(Icons.error_outline, color: Color(0xFFFF5252), size: 36),
+                const Icon(
+                  Icons.error_outline,
+                  color: Color(0xFFFF5252),
+                  size: 36,
+                ),
                 const SizedBox(height: 12),
                 Text(
                   error!,
                   textAlign: TextAlign.center,
-                  style: const TextStyle(color: Color(0xFF85868E), fontSize: 13),
+                  style: const TextStyle(
+                    color: Color(0xFF85868E),
+                    fontSize: 13,
+                  ),
                 ),
               ],
             ),
@@ -496,7 +522,10 @@ class _VideoPlayer extends StatelessWidget {
                 ),
                 Text(
                   _formatDuration(controller.value.position),
-                  style: const TextStyle(color: Color(0xFF85868E), fontSize: 12),
+                  style: const TextStyle(
+                    color: Color(0xFF85868E),
+                    fontSize: 12,
+                  ),
                 ),
               ],
             ),
@@ -510,6 +539,61 @@ class _VideoPlayer extends StatelessWidget {
     final minutes = duration.inMinutes.toString().padLeft(2, '0');
     final seconds = (duration.inSeconds % 60).toString().padLeft(2, '0');
     return '$minutes:$seconds';
+  }
+}
+
+class _PiOfflineClipsCard extends StatelessWidget {
+  const _PiOfflineClipsCard({
+    required this.isChecking,
+    required this.onCheckPi,
+  });
+
+  final bool isChecking;
+  final Future<void> Function() onCheckPi;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(24),
+      decoration: BoxDecoration(
+        color: const Color(0xFFFFF4E5),
+        border: Border.all(color: const Color(0xFFFFD9A8)),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Column(
+        children: [
+          const Icon(Icons.wifi_off, color: Color(0xFFB05A00), size: 36),
+          const SizedBox(height: 12),
+          Text(
+            isChecking ? 'Searching for BANTAI Pi' : 'BANTAI Pi not connected',
+            style: const TextStyle(
+              color: Color(0xFF8A4800),
+              fontSize: 15,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          const SizedBox(height: 8),
+          const Text(
+            'Connect your phone to the BANTAI Pi local hotspot. Then return here and check again.',
+            textAlign: TextAlign.center,
+            style: TextStyle(color: Color(0xFF7A6A58), fontSize: 13),
+          ),
+          const SizedBox(height: 12),
+          OutlinedButton.icon(
+            onPressed: isChecking ? null : onCheckPi,
+            icon: isChecking
+                ? const SizedBox(
+                    width: 16,
+                    height: 16,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(Icons.refresh, size: 16),
+            label: Text(isChecking ? 'Checking...' : 'Check connection'),
+          ),
+        ],
+      ),
+    );
   }
 }
 
@@ -529,7 +613,11 @@ class _EmptyClipsCard extends StatelessWidget {
       ),
       child: Column(
         children: [
-          const Icon(Icons.videocam_off_outlined, color: Color(0xFF85868E), size: 36),
+          const Icon(
+            Icons.videocam_off_outlined,
+            color: Color(0xFF85868E),
+            size: 36,
+          ),
           const SizedBox(height: 12),
           const Text(
             'No recorded clips',

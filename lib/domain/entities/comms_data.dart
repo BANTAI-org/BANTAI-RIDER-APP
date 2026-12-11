@@ -62,6 +62,46 @@ class SocialVoiceRoomCredentials {
   }
 }
 
+class IncidentVoiceCredentials {
+  const IncidentVoiceCredentials({
+    required this.channelId,
+    required this.authToken,
+  });
+
+  final String channelId;
+  final String authToken;
+
+  factory IncidentVoiceCredentials.fromJson(Map<String, dynamic> json) {
+    final channelId = json['channelId'];
+    final authToken = json['authToken'];
+    if (channelId is! String ||
+        channelId.isEmpty ||
+        authToken is! String ||
+        authToken.isEmpty) {
+      throw const FormatException('Invalid incident voice credentials.');
+    }
+    return IncidentVoiceCredentials(channelId: channelId, authToken: authToken);
+  }
+}
+
+class IncidentMicRequest {
+  const IncidentMicRequest({required this.status, this.queueId});
+
+  final String status;
+  final String? queueId;
+
+  bool get isGranted => status.toLowerCase() == 'granted';
+
+  factory IncidentMicRequest.fromJson(Map<String, dynamic> json) {
+    final status = json['status'];
+    final queueId = json['queueId'] ?? json['queue_id'];
+    if (status is! String || (queueId != null && queueId is! String)) {
+      throw const FormatException('Invalid microphone request response.');
+    }
+    return IncidentMicRequest(status: status, queueId: queueId as String?);
+  }
+}
+
 class CommsMessage {
   const CommsMessage({
     required this.id,

@@ -14,7 +14,19 @@ class ActiveRescueWidget extends StatelessWidget {
   Widget build(BuildContext context) {
     return Column(
       children: [
-        RescueDispatchBanner(message: controller.dispatchedMessage),
+        RescueDispatchBanner(
+          message: controller.dispatchedMessage,
+          voiceConnected: controller.isVoiceConnected,
+          voiceJoining: controller.isVoiceJoining,
+          voiceError: controller.voiceError,
+          voiceStatus: controller.voiceStatus,
+          micMuted: controller.isMicMuted,
+          micQueued: controller.isMicQueued,
+          canRequestMic: controller.canRequestMicrophone,
+          micBusy: controller.isMicActionInProgress,
+          onConnectVoice: controller.connectIncidentVoice,
+          onToggleMic: controller.toggleIncidentMicrophone,
+        ),
         const SizedBox(height: 20),
         if (controller.activeUnit.isNotEmpty)
           RescueResponderCard(
@@ -34,7 +46,7 @@ class ActiveRescueWidget extends StatelessWidget {
         const Align(
           alignment: Alignment.centerLeft,
           child: Text(
-            'Announced Hands-Free',
+            'Incident updates',
             style: TextStyle(
               color: Color(0xFF96979C),
               fontSize: 14,
@@ -43,7 +55,7 @@ class ActiveRescueWidget extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 12),
-        const RescueAnnouncementLog(),
+        RescueAnnouncementLog(announcements: controller.announcements),
         const SizedBox(height: 18),
         if (controller.canClearRescue)
           SizedBox(

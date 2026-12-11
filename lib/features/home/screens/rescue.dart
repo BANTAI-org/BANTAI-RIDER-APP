@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../../../core/network/api_client.dart';
+import '../../../data/datasources/comms_remote_data_source.dart';
+import '../../../data/services/realtimekit_voice_service.dart';
 import '../../../data/datasources/rider_remote_data_source.dart';
 import '../../../data/repositories/sos_repository_impl.dart';
 import '../controllers/rescue_controller.dart';
@@ -25,12 +27,19 @@ class _RescuePageState extends State<RescuePage> {
   @override
   void initState() {
     super.initState();
-    _controller =
-        widget.controller ??
-        RescueController(SosRepositoryImpl(RiderRemoteDataSource(ApiClient())));
+    _controller = widget.controller ?? _createRescueController();
     _ownsController = widget.controller == null;
     _controller.addListener(_refresh);
     unawaited(_controller.initialize());
+  }
+
+  RescueController _createRescueController() {
+    final api = ApiClient();
+    return RescueController(
+      SosRepositoryImpl(RiderRemoteDataSource(api)),
+      commsDataSource: CommsRemoteDataSource(api),
+      voiceService: RealtimeKitVoiceService(),
+    );
   }
 
   @override
@@ -72,7 +81,9 @@ class _RescuePageState extends State<RescuePage> {
                   _controller.isRescueActive
                       ? ActiveRescueWidget(controller: _controller)
                       : RescueSafeWidget(
-                          onPreviewIncident: _controller.previewIncident,
+                          isSendingSos: _controller.isRequestingRescue,
+                          onManualSos: () =>
+                              unawaited(_controller.triggerManualSos()),
                         ),
                 ]),
               ),

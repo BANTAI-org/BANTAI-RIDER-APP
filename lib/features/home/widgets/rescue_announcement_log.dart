@@ -1,31 +1,39 @@
 import 'package:flutter/material.dart';
 
 class RescueAnnouncementLog extends StatelessWidget {
-  const RescueAnnouncementLog({super.key});
+  const RescueAnnouncementLog({super.key, required this.announcements});
+
+  final List<String> announcements;
 
   @override
   Widget build(BuildContext context) {
+    if (announcements.isEmpty) {
+      return Container(
+        width: double.infinity,
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(16),
+        ),
+        child: const Text(
+          'No incident updates received yet.',
+          style: TextStyle(color: Color(0xFF96979C), fontSize: 13),
+        ),
+      );
+    }
+
     return Container(
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(16),
       ),
-      child: const Column(
+      child: Column(
         children: [
-          _RescueAnnouncement(
-            text: 'MDRRMO Ambulance dispatched. ETA 3 minutes. Stay where you are.',
-            time: '14:32:09 - Bluetooth Headset',
-          ),
-          Divider(height: 1, indent: 39, endIndent: 12),
-          _RescueAnnouncement(
-            text: 'Crash detected on C5 Service Road. Emergency contacts notified.',
-            time: '14:34:21 - Bluetooth Headset',
-          ),
-          Divider(height: 1, indent: 39, endIndent: 12),
-          _RescueAnnouncement(
-            text: 'Front and rear clips locked. 90 seconds saved to evidence vault.',
-            time: '14:34:41 - Headset Speaker',
-          ),
+          for (var index = 0; index < announcements.length; index++) ...[
+            _RescueAnnouncement(text: announcements[index]),
+            if (index < announcements.length - 1)
+              const Divider(height: 1, indent: 39, endIndent: 12),
+          ],
         ],
       ),
     );
@@ -33,10 +41,9 @@ class RescueAnnouncementLog extends StatelessWidget {
 }
 
 class _RescueAnnouncement extends StatelessWidget {
-  const _RescueAnnouncement({required this.text, required this.time});
+  const _RescueAnnouncement({required this.text});
 
   final String text;
-  final String time;
 
   @override
   Widget build(BuildContext context) {
@@ -55,19 +62,9 @@ class _RescueAnnouncement extends StatelessWidget {
           ),
           const SizedBox(width: 14),
           Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(text, style: const TextStyle(fontSize: 14, height: 1.35)),
-                const SizedBox(height: 6),
-                Text(
-                  time,
-                  style: const TextStyle(
-                    color: Color(0xFF96979C),
-                    fontSize: 11,
-                  ),
-                ),
-              ],
+            child: Text(
+              text,
+              style: const TextStyle(fontSize: 14, height: 1.35),
             ),
           ),
         ],

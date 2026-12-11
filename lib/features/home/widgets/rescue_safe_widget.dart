@@ -1,9 +1,14 @@
 import 'package:flutter/material.dart';
 
 class RescueSafeWidget extends StatelessWidget {
-  const RescueSafeWidget({super.key, required this.onPreviewIncident});
+  const RescueSafeWidget({
+    super.key,
+    required this.isSendingSos,
+    required this.onManualSos,
+  });
 
-  final VoidCallback onPreviewIncident;
+  final bool isSendingSos;
+  final VoidCallback onManualSos;
 
   @override
   Widget build(BuildContext context) {
@@ -23,6 +28,33 @@ class RescueSafeWidget extends StatelessWidget {
       ),
       child: Column(
         children: [
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+            decoration: BoxDecoration(
+              color: const Color(0xFFE8F5E9),
+              borderRadius: BorderRadius.circular(20),
+            ),
+            child: const Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  Icons.check_circle_outline,
+                  color: Color(0xFF48A923),
+                  size: 18,
+                ),
+                SizedBox(width: 6),
+                Text(
+                  'No accident detected',
+                  style: TextStyle(
+                    color: Color(0xFF48A923),
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 24),
           const Icon(
             Icons.verified_user_rounded,
             color: Color(0xFF48A923),
@@ -36,7 +68,7 @@ class RescueSafeWidget extends StatelessWidget {
           ),
           const SizedBox(height: 10),
           const Text(
-            'If a crash is detected, this screen\ntakes over and your headset narrates\nevery step - no touch needed.',
+            'This screen automatically activates\nwhen a crash is detected.',
             textAlign: TextAlign.center,
             style: TextStyle(
               color: Color(0xFF96979C),
@@ -44,17 +76,67 @@ class RescueSafeWidget extends StatelessWidget {
               height: 1.5,
             ),
           ),
+          const SizedBox(height: 16),
+          Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: const Color(0xFFFFF8E1),
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: const Row(
+              children: [
+                Icon(Icons.info_outline, color: Color(0xFFFFA000), size: 20),
+                SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    'Incident updates can be spoken through your phone. Responder voice connects when an incident channel is available.',
+                    style: TextStyle(
+                      color: Color(0xFF795548),
+                      fontSize: 12,
+                      height: 1.4,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
           const SizedBox(height: 24),
-          TextButton(
-            onPressed: onPreviewIncident,
-            style: TextButton.styleFrom(
-              foregroundColor: const Color(0xFFE6001A),
-              textStyle: const TextStyle(
-                fontSize: 15,
-                fontWeight: FontWeight.w500,
+          SizedBox(
+            width: double.infinity,
+            height: 54,
+            child: FilledButton.icon(
+              onPressed: isSendingSos ? null : onManualSos,
+              icon: isSendingSos
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: Colors.white,
+                      ),
+                    )
+                  : const Icon(Icons.sos_rounded),
+              label: Text(
+                isSendingSos ? 'Sending SOS...' : 'Send Emergency SOS',
+              ),
+              style: FilledButton.styleFrom(
+                backgroundColor: const Color(0xFFE6001A),
+                foregroundColor: Colors.white,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                textStyle: const TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w700,
+                ),
               ),
             ),
-            child: const Text('Preview an incident'),
+          ),
+          const SizedBox(height: 8),
+          const Text(
+            'Shares your current location and alerts responders.',
+            textAlign: TextAlign.center,
+            style: TextStyle(color: Color(0xFF96979C), fontSize: 12),
           ),
         ],
       ),

@@ -2,9 +2,15 @@ import 'dart:async';
 import 'dart:developer' as developer;
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter_tts/flutter_tts.dart';
+import 'package:geolocator/geolocator.dart';
 
 import '../../../core/storage/auth_token_storage.dart';
+import '../../../data/datasources/comms_remote_data_source.dart';
+import '../../../data/services/realtimekit_voice_service.dart';
+import '../../../data/services/location_service.dart';
 import '../../../data/services/rescue_sockets.dart';
+import '../../../domain/entities/incident_sos.dart';
 import '../../../domain/repositories/sos_repository.dart';
 
 class RescueController extends ChangeNotifier {
@@ -12,14 +18,25 @@ class RescueController extends ChangeNotifier {
     this._sosRepository, {
     RescueSocketService? socketService,
     AuthTokenStorage? tokenStorage,
+    LocationService? locationService,
+    this._commsDataSource,
+    RealtimeKitVoiceService? voiceService,
+    FlutterTts? tts,
   }) : _socketService = socketService ?? RescueSocketService(),
        _ownsSocketService = socketService == null,
-       _tokenStorage = tokenStorage ?? AuthTokenStorage();
+       _tokenStorage = tokenStorage ?? AuthTokenStorage(),
+       _locationService = locationService ?? LocationService(),
+       _voiceService = voiceService ?? RealtimeKitVoiceService(),
+       _tts = tts ?? FlutterTts();
 
   final SosRepository _sosRepository;
   final RescueSocketService _socketService;
   final bool _ownsSocketService;
   final AuthTokenStorage _tokenStorage;
+  final LocationService _locationService;
+  final CommsRemoteDataSource? _commsDataSource;
+  final RealtimeKitVoiceService _voiceService;
+  final FlutterTts _tts;
 
   bool _isLoading = false;
   bool _isRescueActive = false;
@@ -30,6 +47,16 @@ class RescueController extends ChangeNotifier {
   int _incidentEventVersion = 0;
   String? _activeIncidentId;
   String? _incidentStatus;
+  String? _voiceChannelId;
+  String? _voiceError;
+  bool _isVoiceJoining = false;
+  bool _isMicMuted = true;
+  bool _isMicActionInProgress = false;
+  bool _isMicQueued = false;
+  String? _micQueueId;
+  String? _riderId;
+  final List<String> _announcements = [];
+  String? _lastSpokenStatus;
   IncidentTrackingUpdatedEvent? _trackingUpdate;
   final List<RescueSocketSubscription> _incidentSubscriptions = [];
   StreamSubscription<void>? _connectedSubscription;
@@ -38,14 +65,27 @@ class RescueController extends ChangeNotifier {
   StreamSubscription<Object>? _errorSubscription;
 
   bool get isLoading => _isLoading;
+  bool get isRequestingRescue => _isLoading;
   bool get isRescueActive => _isRescueActive;
   bool get canClearRescue => _isRescueActive;
+  bool get isPreviewMode => _isRescueActive && _activeIncidentId == null;
   String? get errorMessage =>
       _actionError ??
       (_hasConnectionError
           ? 'Live rescue updates are unavailable. Check your connection.'
           : null);
   String get incidentStatus => _incidentStatus ?? '';
+  String? get voiceError => _voiceError;
+  String get voiceStatus => _commsDataSource == null
+      ? 'Responder voice is not configured. Spoken status remains available.'
+      : 'Spoken updates use phone audio. Connect responder voice for two-way communication.';
+  bool get isVoiceJoining => _isVoiceJoining;
+  bool get isVoiceConnected => _voiceChannelId != null;
+  bool get isMicMuted => _isMicMuted;
+  bool get isMicActionInProgress => _isMicActionInProgress;
+  bool get isMicQueued => _isMicQueued;
+  bool get canRequestMicrophone => _micQueueId == null;
+  List<String> get announcements => List.unmodifiable(_announcements);
 
   String get dispatchedMessage => switch (_incidentStatus) {
     'DETECTED' => 'Incident detected. Rescue coordination has started.',
@@ -143,9 +183,51 @@ class RescueController extends ChangeNotifier {
   Future<void> previewIncident() async {
     _isRescueActive = true;
     _activeIncidentId = null;
-    _incidentStatus = null;
+    _incidentStatus = 'DETECTED';
     _trackingUpdate = null;
     notifyListeners();
+  }
+
+  Future<void> triggerManualSos() async {
+    if (_isLoading || _isRescueActive || _isDisposed) return;
+
+    _actionError = null;
+    _setLoading(true);
+    try {
+      final Position? position = await _locationService.currentPosition();
+      if (position == null) {
+        _actionError = 'Could not get your location. Enable GPS and location permissions, then try again.';
+        return;
+      }
+
+      final incidentId = await _sosRepository.createManualSos(
+        latitude: position.latitude,
+        longitude: position.longitude,
+        threatType: ThreatType.other,
+        threatCategory: ThreatCategory.assist,
+        triggerSource: TriggerSource.manualSos,
+      );
+
+      if (_isDisposed) return;
+      _activeIncidentId = incidentId;
+      _incidentStatus = 'DETECTED';
+      _trackingUpdate = null;
+      _isRescueActive = true;
+      _socketService.joinIncident(incidentId);
+      unawaited(connectIncidentVoice());
+      _announceStatus(_incidentStatus);
+      notifyListeners();
+    } catch (error, stackTrace) {
+      developer.log(
+        'Could not submit manual rescue request',
+        name: 'RescueController',
+        error: error,
+        stackTrace: stackTrace,
+      );
+      _actionError = 'Could not send SOS. Check your connection and try again.';
+    } finally {
+      _setLoading(false);
+    }
   }
 
   Future<void> requestRescue() async {
@@ -182,6 +264,7 @@ class RescueController extends ChangeNotifier {
         _activeIncidentId = null;
         _trackingUpdate = null;
         _isRescueActive = false;
+        unawaited(disconnectIncidentVoice());
       }
     } catch (error, stackTrace) {
       developer.log(
@@ -203,6 +286,8 @@ class RescueController extends ChangeNotifier {
     _trackingUpdate = null;
     _isRescueActive = true;
     _socketService.joinIncident(event.incidentId);
+    _announceStatus(_incidentStatus);
+    unawaited(connectIncidentVoice());
     notifyListeners();
   }
 
@@ -211,10 +296,12 @@ class RescueController extends ChangeNotifier {
     if (event.incidentId != _activeIncidentId) return;
 
     _incidentStatus = event.status;
+    _announceStatus(event.status);
     if (event.status == 'RESOLVED' || event.status == 'CANCELLED') {
       _activeIncidentId = null;
       _trackingUpdate = null;
       _isRescueActive = false;
+      unawaited(disconnectIncidentVoice());
     }
     notifyListeners();
   }
@@ -222,7 +309,207 @@ class RescueController extends ChangeNotifier {
   void _handleTrackingUpdated(IncidentTrackingUpdatedEvent event) {
     if (event.incidentId != _activeIncidentId) return;
     _trackingUpdate = event;
+    _addAnnouncement(
+      event.responderName == null
+          ? 'Responder tracking updated. Estimated arrival in ${(event.etaSeconds / 60).ceil()} minutes.'
+          : '${event.responderName} is ${(event.distanceMeters / 1000).toStringAsFixed(1)} kilometers away. Estimated arrival in ${(event.etaSeconds / 60).ceil()} minutes.',
+    );
     notifyListeners();
+  }
+
+  Future<void> connectIncidentVoice() async {
+    final incidentId = _activeIncidentId;
+    final commsDataSource = _commsDataSource;
+    if (incidentId == null ||
+        commsDataSource == null ||
+        _isVoiceJoining ||
+        isVoiceConnected ||
+        _isDisposed) {
+      return;
+    }
+
+    _isVoiceJoining = true;
+    _voiceError = null;
+    _notifyIfAlive();
+    try {
+      final profile = await Future.wait([
+        commsDataSource.getRiderDisplayName(),
+        commsDataSource.getRiderId(),
+      ]);
+      final displayName = profile.first as String;
+      _riderId = profile.last;
+      final credentials = await commsDataSource.joinIncidentVoice(
+        incidentId: incidentId,
+        displayName: displayName,
+      );
+      await _voiceService.requestMicrophonePermission();
+      await _voiceService.joinIncident(authToken: credentials.authToken);
+      if (_isDisposed || incidentId != _activeIncidentId) {
+        await _voiceService.leave();
+        return;
+      }
+      _voiceChannelId = credentials.channelId;
+      _isMicMuted = true;
+      _addAnnouncement('Incident voice channel connected. Microphone muted.');
+    } catch (error, stackTrace) {
+      developer.log(
+        'Could not join incident voice channel',
+        name: 'RescueController',
+        error: error,
+        stackTrace: stackTrace,
+      );
+      _voiceError =
+          'Responder voice unavailable. Status updates remain available.';
+      _addAnnouncement(_voiceError!);
+    } finally {
+      _isVoiceJoining = false;
+      _notifyIfAlive();
+    }
+  }
+
+  Future<void> toggleIncidentMicrophone() async {
+    final channelId = _voiceChannelId;
+    final commsDataSource = _commsDataSource;
+    if (channelId == null || commsDataSource == null || _isMicActionInProgress) {
+      return;
+    }
+    _isMicActionInProgress = true;
+    _voiceError = null;
+    _notifyIfAlive();
+    try {
+      if (_isMicMuted) {
+        final micRequest = await commsDataSource.requestIncidentMicrophone(
+          channelId: channelId,
+        );
+        var granted = micRequest.isGranted;
+        var queueId = micRequest.queueId;
+        for (var attempt = 0; !granted && attempt < 5; attempt++) {
+          await Future<void>.delayed(const Duration(seconds: 2));
+          final queue = await commsDataSource.getIncidentRadioQueue(channelId);
+          final ownEntry = queue
+              .where((entry) => entry.userId == _riderId)
+              .firstOrNull;
+          if (ownEntry == null) continue;
+          queueId = ownEntry.queueId;
+          granted = ownEntry.status.toLowerCase() == 'speaking';
+        }
+        if (!granted) {
+          _isMicQueued = true;
+          _micQueueId = queueId;
+          _addAnnouncement(
+            'Microphone request is waiting for responder approval. Microphone stays muted.',
+          );
+          return;
+        }
+        _micQueueId = queueId;
+        _isMicQueued = false;
+        _isMicMuted = await _voiceService.setMuted(false);
+        if (_isMicMuted) {
+          throw StateError(
+            'Microphone remained muted after permission was granted.',
+          );
+        }
+        _addAnnouncement('Microphone enabled for incident voice.');
+      } else {
+        _isMicMuted = await _voiceService.setMuted(true);
+        final queueId = _micQueueId;
+        if (queueId != null) {
+          await commsDataSource.releaseIncidentMicrophone(
+            channelId: channelId,
+            queueId: queueId,
+          );
+        }
+        _isMicQueued = false;
+        _micQueueId = null;
+        _addAnnouncement('Microphone muted.');
+      }
+    } catch (error, stackTrace) {
+      developer.log(
+        'Could not change incident microphone state',
+        name: 'RescueController',
+        error: error,
+        stackTrace: stackTrace,
+      );
+      _voiceError = 'Could not change microphone state. Check responder voice availability.';
+    } finally {
+      _isMicActionInProgress = false;
+      _notifyIfAlive();
+    }
+  }
+
+  Future<void> disconnectIncidentVoice() async {
+    final channelId = _voiceChannelId;
+    final commsDataSource = _commsDataSource;
+    if (!isVoiceConnected) return;
+    try {
+      if (!_isMicMuted &&
+          channelId != null &&
+          _micQueueId != null &&
+          commsDataSource != null) {
+        await commsDataSource.releaseIncidentMicrophone(
+          channelId: channelId,
+          queueId: _micQueueId!,
+        );
+      }
+      await _voiceService.leave();
+    } catch (error, stackTrace) {
+      developer.log(
+        'Could not leave incident voice channel',
+        name: 'RescueController',
+        error: error,
+        stackTrace: stackTrace,
+      );
+    } finally {
+      _voiceChannelId = null;
+      _isMicMuted = true;
+      _isMicQueued = false;
+      _micQueueId = null;
+      _notifyIfAlive();
+    }
+  }
+
+  void _announceStatus(String? status) {
+    if (status == null || status == _lastSpokenStatus) return;
+    final message = _messageForStatus(status);
+    if (message == null) return;
+    _lastSpokenStatus = status;
+    _addAnnouncement(message);
+    unawaited(_speak(message));
+  }
+
+  String? _messageForStatus(String status) => switch (status) {
+    'DETECTED' => 'Emergency request received. Stay in a safe location.',
+    'DISPATCHING' => 'Responders are being dispatched.',
+    'CLAIMED' => 'A responder has accepted your incident.',
+    'EN_ROUTE' => 'A responder is on the way.',
+    'ON_SCENE' => 'A responder has arrived at your location.',
+    'AWAITING_VERIFICATION' =>
+      'Your incident response is awaiting verification.',
+    'ESCALATED' => 'Your incident has been escalated for additional response.',
+    'RESOLVED' => 'Your incident has been resolved.',
+    'CANCELLED' => 'Your incident has been cancelled.',
+    _ => null,
+  };
+
+  Future<void> _speak(String message) async {
+    try {
+      await _tts.setLanguage('en-US');
+      await _tts.setSpeechRate(0.48);
+      await _tts.speak(message);
+    } catch (error, stackTrace) {
+      developer.log(
+        'Could not speak rescue update',
+        name: 'RescueController',
+        error: error,
+        stackTrace: stackTrace,
+      );
+    }
+  }
+
+  void _addAnnouncement(String message) {
+    if (_announcements.isNotEmpty && _announcements.first == message) return;
+    _announcements.insert(0, message);
+    if (_announcements.length > 8) _announcements.removeLast();
   }
 
   Future<void> _hydrateOpenIncident() async {
@@ -250,6 +537,8 @@ class RescueController extends ChangeNotifier {
       _activeIncidentId = incident.id;
       _incidentStatus = incident.status;
       _isRescueActive = true;
+      _announceStatus(incident.status);
+      unawaited(connectIncidentVoice());
       notifyListeners();
     } catch (error, stackTrace) {
       developer.log(
@@ -273,6 +562,19 @@ class RescueController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Sets preview mode for testing rescue UI without real incident
+  void setPreviewMode(bool enabled) {
+    if (enabled) {
+      _isRescueActive = true;
+      _activeIncidentId = null;
+      _incidentStatus = 'DETECTED';
+      _trackingUpdate = null;
+    } else {
+      clearRescue();
+    }
+    notifyListeners();
+  }
+
   @override
   void dispose() {
     _isDisposed = true;
@@ -284,6 +586,8 @@ class RescueController extends ChangeNotifier {
     unawaited(_disconnectedSubscription?.cancel());
     unawaited(_errorSubscription?.cancel());
     if (_ownsSocketService) _socketService.dispose();
+    if (isVoiceConnected) unawaited(_voiceService.leave());
+    unawaited(_tts.stop());
     super.dispose();
   }
 }

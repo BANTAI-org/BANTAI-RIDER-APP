@@ -20,6 +20,10 @@ class AuthRepositoryImpl implements AuthRepository {
       _remoteDataSource.loginWithGoogle(idToken: idToken);
 
   @override
+  Future<void> linkGoogleAccount({required String idToken}) =>
+      _remoteDataSource.linkGoogleAccount(idToken: idToken);
+
+  @override
   Future<void> otpSend({required String contactNumber}) =>
       _remoteDataSource.otpSend(contactNumber: contactNumber);
 

@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:bantai_rider_app/domain/entities/pi_clip_data.dart';
 import 'package:flutter/material.dart';
 
 import '../../../core/constants/network_settings.dart';
@@ -90,17 +89,22 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
                       onPiCameraChanged: (index) =>
                           setState(() => _piCameraIndex = index),
                       onRefreshPiStream: _controller.refreshPiStream,
-                      isDownloading: _controller.isDownloading,
-                      onDownloadClip: _controller.downloadBufferedClip,
                     ),
                     const SizedBox(height: 22),
-                    const ScanStatusWidget(),
+                    ScanStatusWidget(
+                      isPiOnline: _controller.isPiOnline,
+                      isPiChecking: _controller.isPiChecking,
+                      piHealth: _controller.piHealth,
+                    ),
                   ] else if (_controller.mode == ScanMode.clips)
                     PiClipsViewerWidget(
                       clips: _controller.clips,
                       isLoading: _controller.isLoadingClips,
                       error: _controller.clipsError,
+                      isPiOnline: _controller.isPiOnline,
+                      isPiChecking: _controller.isPiChecking,
                       onRefresh: _controller.fetchClips,
+                      onCheckPi: _controller.refreshPiStream,
                       onDownloadClip: _controller.downloadClip,
                       onDeleteClip: _controller.deleteClip,
                       getStreamUrl: _controller.getClipStreamUrl,

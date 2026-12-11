@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 
+import '../../../data/services/google_auth_service.dart';
 import '../../../domain/entities/emergency_contact.dart';
 import '../../../domain/repositories/auth_repository.dart';
 import '../../../domain/entities/rider_profile.dart';
@@ -7,13 +8,20 @@ import '../../../domain/entities/sos_broadcast.dart';
 import '../../../domain/repositories/profile_repository.dart';
 
 class ProfileController extends ChangeNotifier {
-  ProfileController(this._profileRepository, this._authRepository);
+  ProfileController(
+    this._profileRepository,
+    this._authRepository, {
+    GoogleAuthService? googleAuthService,
+  }) : _googleAuthService = googleAuthService ?? GoogleAuthService();
 
   final ProfileRepository _profileRepository;
   final AuthRepository _authRepository;
+  final GoogleAuthService _googleAuthService;
 
   AuthRepository get authRepository => _authRepository;
 
+  bool _isConnectingGoogle = false;
+  bool _googleConnected = false;
   bool _announceResponderEta = true;
   bool _autoConnectHeadset = false;
   bool _isLoading = false;
@@ -70,6 +78,8 @@ class ProfileController extends ChangeNotifier {
   bool get announceResponderEta => _announceResponderEta;
   bool get autoConnectHeadset => _autoConnectHeadset;
   bool get isLoading => _isLoading;
+  bool get isConnectingGoogle => _isConnectingGoogle;
+  bool get isGoogleConnected => _googleConnected;
   String? get errorMessage => _errorMessage;
 
   Future<void> saveEditedProfile(RiderProfile data) async {
@@ -191,11 +201,31 @@ class ProfileController extends ChangeNotifier {
   }
 
   Future<void> connectGoogle() async {
-    // TODO(auth): Connect the rider's Google account.
-  }
+    if (_isConnectingGoogle) return;
 
-  Future<void> connectApple() async {
-    // TODO(auth): Connect the rider's Apple account.
+    _isConnectingGoogle = true;
+    _errorMessage = null;
+    notifyListeners();
+
+    try {
+      final credential = await _googleAuthService.signIn();
+      if (credential == null) {
+        _isConnectingGoogle = false;
+        notifyListeners();
+        return;
+      }
+
+      await _authRepository.linkGoogleAccount(idToken: credential.idToken);
+      _googleConnected = true;
+      notifyListeners();
+    } catch (error) {
+      _errorMessage = 'Failed to connect Google account: $error';
+      notifyListeners();
+      rethrow;
+    } finally {
+      _isConnectingGoogle = false;
+      notifyListeners();
+    }
   }
 
   Future<void> signOut() async {

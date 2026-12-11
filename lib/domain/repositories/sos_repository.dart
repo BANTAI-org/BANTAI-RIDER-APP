@@ -25,8 +25,5 @@ abstract class SosRepository {
     double? accuracyMeters,
   });
 
-  Future<void> changeDuty({
-    required String dutyStatus,
-    int? shiftHours,
-  });
+  Future<void> changeDuty({required String dutyStatus, int? shiftHours});
 }

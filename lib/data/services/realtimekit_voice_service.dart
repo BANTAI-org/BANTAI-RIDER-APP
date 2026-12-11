@@ -24,6 +24,9 @@ class RealtimeKitVoiceService {
     }
   }
 
+  Future<void> joinIncident({required String authToken}) =>
+      join(authToken: authToken);
+
   Future<bool> setMuted(bool muted) async {
     final response = await _channel.invokeMapMethod<String, dynamic>(
       'setMuted',

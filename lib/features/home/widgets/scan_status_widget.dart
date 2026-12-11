@@ -1,7 +1,17 @@
 import 'package:flutter/material.dart';
+import 'package:bantai_rider_app/domain/entities/pi_health_data.dart';
 
 class ScanStatusWidget extends StatelessWidget {
-  const ScanStatusWidget({super.key});
+  const ScanStatusWidget({
+    super.key,
+    required this.isPiOnline,
+    required this.isPiChecking,
+    required this.piHealth,
+  });
+
+  final bool isPiOnline;
+  final bool isPiChecking;
+  final PiHealthData? piHealth;
 
   @override
   Widget build(BuildContext context) {
@@ -29,40 +39,37 @@ class ScanStatusWidget extends StatelessWidget {
               ),
             ],
           ),
-          child: const Column(
+          child: Column(
             children: [
               _StatusRow(
-                title: 'Pi 5 Connection',
-                detail: 'Stream stable · low latency',
-                status: 'Online',
+                title: 'BANTAI Pi connection',
+                detail: isPiOnline
+                    ? 'Connected to local network'
+                    : isPiChecking
+                    ? 'Checking local network connection'
+                    : 'Connect phone to BANTAI Pi hotspot, then retry',
+                status: isPiOnline
+                    ? 'Online'
+                    : isPiChecking
+                    ? 'Checking'
+                    : 'Offline',
+                warning: !isPiOnline,
               ),
               _StatusRow(
-                title: 'Raspberry Pi 5 Unit',
-                detail: 'BANTAI-PI-4471 · Firmware 2.4.1',
-                status: 'Online',
-              ),
-              _StatusRow(
-                title: 'Front Camera (180°)',
-                detail: '1080p · 30fps stream stable',
-                status: 'Connected',
-              ),
-              _StatusRow(
-                title: 'Rear Camera (180°)',
-                detail: 'Lens obstruction detected — wipe lens',
-                status: 'Degraded',
-                warning: true,
-              ),
-              _StatusRow(
-                title: 'SD Card Storage',
-                detail: '46.2 GB of 64 GB used · loop recording',
-                status: '72%',
-                progress: 0.72,
-              ),
-              _StatusRow(
-                title: 'Device Battery',
-                detail: 'Running on bike power · charging',
-                status: '84%',
-                progress: 0.84,
+                title: 'Camera service',
+                detail: piHealth == null
+                    ? 'Available after Pi connects'
+                    : piHealth!.camerasRunning == null
+                    ? '${piHealth!.pipelines} pipelines · ${piHealth!.recorders} recorders'
+                    : piHealth!.camerasRunning!
+                    ? '${piHealth!.pipelines} pipelines · ${piHealth!.recorders} recorders'
+                    : 'Pi connected, but cameras are stopped',
+                status: piHealth == null
+                    ? 'Unknown'
+                    : piHealth!.camerasRunning == false
+                    ? 'Stopped'
+                    : 'Available',
+                warning: piHealth?.camerasRunning == false || piHealth == null,
               ),
             ],
           ),
@@ -78,14 +85,12 @@ class _StatusRow extends StatelessWidget {
     required this.detail,
     required this.status,
     this.warning = false,
-    this.progress,
   });
 
   final String title;
   final String detail;
   final String status;
   final bool warning;
-  final double? progress;
 
   @override
   Widget build(BuildContext context) {
@@ -143,20 +148,6 @@ class _StatusRow extends StatelessWidget {
               ),
             ],
           ),
-          if (progress != null) ...[
-            const SizedBox(height: 10),
-            ClipRRect(
-              borderRadius: BorderRadius.circular(4),
-              child: LinearProgressIndicator(
-                value: progress,
-                minHeight: 3,
-                backgroundColor: const Color(0xFFE3E3E5),
-                valueColor: AlwaysStoppedAnimation<Color>(
-                  warning ? Colors.orange : color,
-                ),
-              ),
-            ),
-          ],
         ],
       ),
     );

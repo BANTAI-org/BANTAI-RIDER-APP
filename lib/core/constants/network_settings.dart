@@ -74,10 +74,17 @@ class NetworkSettings {
   static const String profileUpdatePath = '/drivers/profile';
   static const String sosBroadcastPath = '/profile/sos-broadcast';
   static const String emergencyContactsPath = '/profile/emergency-contacts';
+  static const String linkGooglePath = '/auth/google/link';
   static const String incidentsPath = '/incidents';
   static const String manualSosPath = incidentsPath;
   static const String openIncidentsPath = '$incidentsPath/all';
   static const String activeCommsChannelPath = '/comms/active';
+    static String incidentCommsJoinPath(String incidentId) =>
+      '/comms/${Uri.encodeComponent(incidentId)}/join';
+    static String commsRadioRequestPath(String channelId) =>
+      '/comms/${Uri.encodeComponent(channelId)}/radio/request';
+    static String commsRadioReleasePath(String channelId) =>
+      '/comms/${Uri.encodeComponent(channelId)}/radio/release';
   static const String socialVoiceJoinPath = '/social-comms/voice/join';
   static String commsMessagesPath(String channelId) =>
       '/comms/${Uri.encodeComponent(channelId)}/messages';
