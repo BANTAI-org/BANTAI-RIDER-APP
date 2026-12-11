@@ -455,7 +455,7 @@ class ScanController extends ChangeNotifier {
   Future<List<String>> _getValidPiUrls() async {
     final candidates = <String>[
       ...piStreamCandidates,
-      if (piStreamUrl != null) piStreamUrl!,
+      ?piStreamUrl,
       NetworkSettings.piCameraBaseUrl,
       NetworkSettings.raspberryBaseUrl,
       'http://192.168.4.1:8000',
