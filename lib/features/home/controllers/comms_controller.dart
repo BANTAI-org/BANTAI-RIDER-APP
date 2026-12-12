@@ -17,7 +17,7 @@ import '../../../data/services/realtimekit_voice_service.dart';
 import '../../../domain/entities/comms_data.dart';
 import '../../../domain/repositories/sos_repository.dart';
 
-enum CommsMode { nearbyMap, radioChat }
+enum CommsMode { nearbyMap, radioChat, socialChat }
 
 enum CommsConnectionState { disconnected, connecting, connected, reconnecting }
 
@@ -319,6 +319,7 @@ class CommsController extends ChangeNotifier {
   io.Socket? _gpsSocket;
   io.Socket? _incidentsSocket;
   io.Socket? _channelSocket;
+  io.Socket? _socialChatSocket;
   io.Socket? _voicePresenceSocket;
   String? _channelSocketChannelId;
   bool _gpsUp = false;
@@ -340,6 +341,10 @@ class CommsController extends ChangeNotifier {
   String? _connectionError;
   String? _commsError;
   ActiveCommsChannel? _activeChannel;
+  SocialChatChannel? _socialChatChannel;
+  List<SocialChatMessage> _socialChatMessages = const [];
+  String? _socialChatError;
+  bool _isSendingSocialChatMessage = false;
   List<CommsMessage> _messages = const [];
   List<RadioQueueEntry> _radioQueue = const [];
   bool _isSendingMessage = false;
@@ -361,6 +366,10 @@ class CommsController extends ChangeNotifier {
   String? get connectionError => _connectionError;
   String? get commsError => _commsError;
   ActiveCommsChannel? get activeChannel => _activeChannel;
+  SocialChatChannel? get socialChatChannel => _socialChatChannel;
+  List<SocialChatMessage> get socialChatMessages => _socialChatMessages;
+  String? get socialChatError => _socialChatError;
+  bool get isSendingSocialChatMessage => _isSendingSocialChatMessage;
   List<CommsMessage> get messages => _messages;
   List<RadioQueueEntry> get radioQueue => _radioQueue;
   bool get isSendingMessage => _isSendingMessage;
@@ -425,7 +434,12 @@ class CommsController extends ChangeNotifier {
       _pruneStale();
       _notify();
     });
-    await Future.wait([refreshLocation(), connect(), refreshCommsChannel()]);
+    await Future.wait([
+      refreshLocation(),
+      connect(),
+      refreshCommsChannel(),
+      refreshSocialChat(),
+    ]);
   }
 
   void selectMode(CommsMode mode) {
@@ -527,6 +541,135 @@ class CommsController extends ChangeNotifier {
   }
 
   Future<void> refreshCommsChannel() => _refreshActiveChannel();
+
+  Future<void> refreshSocialChat() async {
+    try {
+      final channel = await _commsRemoteDataSource.getSocialChatLounge();
+      if (_disposed) return;
+      final changed = _socialChatChannel?.id != channel.id;
+      _socialChatChannel = channel;
+      if (changed) {
+        _socialChatMessages = const [];
+        _disconnectSocialChatSocket();
+      }
+      await _commsRemoteDataSource.joinSocialChatChannel(channel.id);
+      await _loadSocialChatMessages(channel.id);
+      if (!_disposed) _connectSocialChatSocket(channel.id);
+      _socialChatError = null;
+    } catch (error) {
+      if (!_disposed) _socialChatError = 'Could not load social chat: $error';
+    }
+    _notify();
+  }
+
+  Future<void> _loadSocialChatMessages(String channelId) async {
+    final messages = await _commsRemoteDataSource.getSocialChatMessages(
+      channelId,
+    );
+    if (_disposed || _socialChatChannel?.id != channelId) return;
+    _socialChatMessages = [...messages]
+      ..sort((a, b) => a.createdAt.compareTo(b.createdAt));
+  }
+
+  Future<void> _connectSocialChatSocket(String channelId) async {
+    if (_socialChatSocket?.connected == true) return;
+    final token = await _tokenStorage.readAccessToken();
+    if (_disposed ||
+        _socialChatChannel?.id != channelId ||
+        token == null ||
+        token.isEmpty) {
+      return;
+    }
+    _disconnectSocialChatSocket();
+    final socket = io.io(
+      NetworkSettings.socialCommsSocketUrl,
+      io.OptionBuilder()
+          .setTransports(['websocket'])
+          .enableForceNew()
+          .disableAutoConnect()
+          .setAuth({'token': token})
+          .setQuery({'channelId': channelId})
+          .build(),
+    );
+    _socialChatSocket = socket;
+    socket.on('social.message_new', (raw) {
+      try {
+        if (raw is! Map) {
+          throw const FormatException('Invalid social chat event.');
+        }
+        final message = SocialChatMessage.fromJson(
+          Map<String, dynamic>.from(raw),
+        );
+        if (message.channelId != _socialChatChannel?.id ||
+            _socialChatMessages.any((item) => item.id == message.id)) {
+          return;
+        }
+        _socialChatMessages = [..._socialChatMessages, message]
+          ..sort((a, b) => a.createdAt.compareTo(b.createdAt));
+        _socialChatError = null;
+        _notify();
+      } catch (error) {
+        _socialChatError = 'Could not read social chat update: $error';
+        _notify();
+      }
+    });
+    socket.on('connect_error', (error) {
+      if (identical(socket, _socialChatSocket)) {
+        _socialChatError = 'Could not connect to social chat: $error';
+        _notify();
+      }
+    });
+    socket.connect();
+  }
+
+  void _disconnectSocialChatSocket() {
+    final socket = _socialChatSocket;
+    _socialChatSocket = null;
+    socket?.dispose();
+  }
+
+  Future<void> sendSocialChatMessage(String text) async {
+    final channelId = _socialChatChannel?.id;
+    final content = text.trim();
+    if (_disposed ||
+        channelId == null ||
+        content.isEmpty ||
+        _isSendingSocialChatMessage) {
+      return;
+    }
+    _isSendingSocialChatMessage = true;
+    _socialChatError = null;
+    _notify();
+    try {
+      final message = await _commsRemoteDataSource.sendSocialChatMessage(
+        channelId,
+        content,
+      );
+      if (_disposed || _socialChatChannel?.id != channelId) return;
+      if (!_socialChatMessages.any((item) => item.id == message.id)) {
+        _socialChatMessages = [..._socialChatMessages, message]
+          ..sort((a, b) => a.createdAt.compareTo(b.createdAt));
+      }
+    } catch (error) {
+      if (!_disposed) _socialChatError = 'Could not send message: $error';
+    } finally {
+      _isSendingSocialChatMessage = false;
+      _notify();
+    }
+  }
+
+  Future<void> selectRescueChannel(String incidentId) async {
+    if (_disposed || incidentId.isEmpty) return;
+    await _refreshActiveChannel(waitForCreation: true);
+    if (_disposed) return;
+    final channel = _activeChannel;
+    if (channel != null && channel.incidentId == incidentId) {
+      await _connectChannelSocket(channel.channelId, _channelGeneration);
+      return;
+    }
+    _commsError = null;
+    _notify();
+  }
 
   Future<void> _refreshActiveChannel({bool waitForCreation = false}) async {
     final generation = ++_channelGeneration;
@@ -1379,6 +1522,7 @@ class CommsController extends ChangeNotifier {
     _positionSub = null;
     _teardownSockets();
     _disconnectChannelSocket();
+    _disconnectSocialChatSocket();
     super.dispose();
   }
 }

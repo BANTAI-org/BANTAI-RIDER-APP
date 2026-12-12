@@ -32,6 +32,11 @@ class CommsModeSwitcher extends StatelessWidget {
             selected: mode == CommsMode.radioChat,
             onTap: () => onModeSelected(CommsMode.radioChat),
           ),
+          _ModeButton(
+            label: 'Social Chat',
+            selected: mode == CommsMode.socialChat,
+            onTap: () => onModeSelected(CommsMode.socialChat),
+          ),
         ],
       ),
     );

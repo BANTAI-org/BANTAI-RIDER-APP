@@ -817,13 +817,13 @@ class _NearbyRiderCard extends StatelessWidget {
                 children: [
                   Row(
                     children: [
-                      Text(
-                        rider.id,
-                        style: const TextStyle(
-                          fontSize: 14,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
+                          Text(
+                            (rider.riderName ?? '').isNotEmpty ? rider.riderName! : rider.id,
+                            style: const TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
                       if (rider.status.isNotEmpty) ...[
                         const SizedBox(width: 8),
                         _StatusBadge(rider: rider),

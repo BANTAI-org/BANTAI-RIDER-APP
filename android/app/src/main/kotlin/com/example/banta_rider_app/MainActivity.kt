@@ -16,6 +16,8 @@ import io.flutter.plugin.common.MethodChannel
 class MainActivity : FlutterFragmentActivity() {
     private var voiceClient: RealtimeKitClient? = null
     private var pendingMicPermissionResult: MethodChannel.Result? = null
+    private var voiceOperationInProgress = false
+    private var activityDestroyed = false
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -77,16 +79,21 @@ class MainActivity : FlutterFragmentActivity() {
     }
 
     private fun joinVoiceCall(authToken: String?, result: MethodChannel.Result) {
+        if (activityDestroyed) {
+            result.error("VOICE_ACTIVITY", "The activity is shutting down.", null)
+            return
+        }
         if (authToken.isNullOrBlank()) {
             result.error("VOICE_TOKEN", "A participant token is required.", null)
             return
         }
-        if (voiceClient != null) {
-            result.error("VOICE_ACTIVE", "A voice session is already active.", null)
+        if (voiceClient != null || voiceOperationInProgress) {
+            result.error("VOICE_ACTIVE", "A voice session is already active or changing state.", null)
             return
         }
 
         try {
+            voiceOperationInProgress = true
             val client = RealtimeKitMeetingBuilder.build(this)
             voiceClient = client
             client.init(
@@ -97,13 +104,17 @@ class MainActivity : FlutterFragmentActivity() {
                 ),
                 onSuccess = {
                     client.joinRoom(
-                        onSuccess = { runOnUiThread { result.success(mapOf("joined" to true)) } },
+                        onSuccess = {
+                            voiceOperationInProgress = false
+                            runOnUiThread { result.success(mapOf("joined" to true)) }
+                        },
                         onFailure = { error -> failVoiceJoin(client, error, result) },
                     )
                 },
                 onFailure = { error -> failVoiceJoin(client, error, result) },
             )
         } catch (error: Exception) {
+            voiceOperationInProgress = false
             voiceClient = null
             result.error("VOICE_INIT", error.message, error.toString())
         }
@@ -114,14 +125,23 @@ class MainActivity : FlutterFragmentActivity() {
         error: com.cloudflare.realtimekit.errors.MeetingError,
         result: MethodChannel.Result,
     ) {
-        if (voiceClient === client) voiceClient = null
-        client.release({}, {})
+        voiceOperationInProgress = false
+        if (voiceClient === client) {
+            client.release(
+                onSuccess = { if (voiceClient === client) voiceClient = null },
+                onFailure = { if (voiceClient === client) voiceClient = null },
+            )
+        }
         runOnUiThread {
             result.error("VOICE_JOIN", error.message, error.code)
         }
     }
 
     private fun setVoiceMuted(muted: Boolean?, result: MethodChannel.Result) {
+        if (activityDestroyed || voiceOperationInProgress) {
+            result.error("VOICE_BUSY", "The voice session is changing state.", null)
+            return
+        }
         val client = voiceClient
         if (client == null) {
             result.error("VOICE_INACTIVE", "Join a voice session first.", null)
@@ -146,19 +166,26 @@ class MainActivity : FlutterFragmentActivity() {
     }
 
     private fun leaveVoiceCall(result: MethodChannel.Result) {
+        if (voiceOperationInProgress) {
+            result.error("VOICE_BUSY", "The voice session is already changing state.", null)
+            return
+        }
         val client = voiceClient
         if (client == null) {
             result.success(null)
             return
         }
+        voiceOperationInProgress = true
         client.leaveRoom(
             onSuccess = {
                 client.release(
                     onSuccess = {
+                        voiceOperationInProgress = false
                         if (voiceClient === client) voiceClient = null
                         runOnUiThread { result.success(null) }
                     },
                     onFailure = { error ->
+                        voiceOperationInProgress = false
                         if (voiceClient === client) voiceClient = null
                         runOnUiThread {
                             result.error("VOICE_RELEASE", error.message, error.code)
@@ -167,16 +194,26 @@ class MainActivity : FlutterFragmentActivity() {
                 )
             },
             onFailure = { error ->
-                client.release({}, {})
-                if (voiceClient === client) voiceClient = null
-                runOnUiThread {
-                    result.error("VOICE_LEAVE", error.message, error.code)
-                }
+                client.release(
+                    onSuccess = {
+                        voiceOperationInProgress = false
+                        if (voiceClient === client) voiceClient = null
+                        runOnUiThread { result.error("VOICE_LEAVE", error.message, error.code) }
+                    },
+                    onFailure = { releaseError ->
+                        voiceOperationInProgress = false
+                        if (voiceClient === client) voiceClient = null
+                        runOnUiThread {
+                            result.error("VOICE_RELEASE", releaseError.message, releaseError.code)
+                        }
+                    },
+                )
             },
         )
     }
 
     override fun onDestroy() {
+        activityDestroyed = true
         pendingMicPermissionResult?.error(
             "MICROPHONE_PERMISSION",
             "The activity was destroyed before permission was resolved.",
@@ -184,10 +221,20 @@ class MainActivity : FlutterFragmentActivity() {
         )
         pendingMicPermissionResult = null
         voiceClient?.let { client ->
-            voiceClient = null
+            voiceOperationInProgress = true
             client.leaveRoom(
-                onSuccess = { client.release({}, {}) },
-                onFailure = { client.release({}, {}) },
+                onSuccess = {
+                    client.release(
+                        onSuccess = { if (voiceClient === client) voiceClient = null },
+                        onFailure = { if (voiceClient === client) voiceClient = null },
+                    )
+                },
+                onFailure = {
+                    client.release(
+                        onSuccess = { if (voiceClient === client) voiceClient = null },
+                        onFailure = { if (voiceClient === client) voiceClient = null },
+                    )
+                },
             )
         }
         super.onDestroy()

@@ -80,6 +80,35 @@ class CommsRemoteDataSource {
     return SocialVoiceRoomCredentials.fromJson(json);
   }
 
+  Future<SocialChatChannel> getSocialChatLounge() async {
+    final json = await _api.get(NetworkSettings.socialChatLoungePath);
+    return SocialChatChannel.fromJson(json);
+  }
+
+  Future<void> joinSocialChatChannel(String channelId) async {
+    await _api.post(NetworkSettings.socialChatJoinPath(channelId), const {});
+  }
+
+  Future<List<SocialChatMessage>> getSocialChatMessages(
+    String channelId,
+  ) async {
+    final json = await _api.getList(
+      '${NetworkSettings.socialChatMessagesPath(channelId)}?limit=50',
+    );
+    return json.map(SocialChatMessage.fromJson).toList(growable: false);
+  }
+
+  Future<SocialChatMessage> sendSocialChatMessage(
+    String channelId,
+    String content,
+  ) async {
+    final json = await _api.post(
+      NetworkSettings.socialChatMessagesPath(channelId),
+      {'content': content},
+    );
+    return SocialChatMessage.fromJson(json);
+  }
+
   Future<List<CommsMessage>> getMessages(String channelId) async {
     final json = await _api.getList(
       '${NetworkSettings.commsMessagesPath(channelId)}?limit=50',

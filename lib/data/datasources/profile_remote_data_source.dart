@@ -22,6 +22,30 @@ class ProfileRemoteDataSource {
     await _apiClient.patch('/drivers/profile', patch, authenticated: true);
   }
 
+  Future<Map<String, dynamic>> requestProfileImageUploadUrl({
+    required String contentType,
+    required int fileSize,
+  }) => _apiClient.post(
+    '/storage/profile-image/upload-url',
+    {'contentType': contentType, 'fileSize': fileSize},
+    authenticated: true,
+  );
+
+  Future<void> uploadBytesToPresignedUrl({
+    required String uploadUrl,
+    required List<int> bytes,
+    required String contentType,
+  }) => _apiClient.putBytes(uploadUrl, bytes, contentType: contentType);
+
+  Future<String> getProfileImageDownloadUrl(String objectKey) async {
+    final response = await _apiClient.getWithQuery(
+      '/storage/download-url',
+      {'key': objectKey, 'bucket': 'profile'},
+      authenticated: true,
+    );
+    return response['downloadUrl'] as String;
+  }
+
   Future<SosBroadcastModel> getSosBroadcast() async {
     final response = await _apiClient.get(
       NetworkSettings.sosBroadcastPath,
@@ -52,30 +76,16 @@ class ProfileRemoteDataSource {
 
   Future<EmergencyContactModel> addEmergencyContact(
     EmergencyContactModel contact,
-  ) async {
-    final response = await _apiClient.post(
-      NetworkSettings.emergencyContactsPath,
-      contact.toJson(),
-      authenticated: true,
-    );
-    return EmergencyContactModel.fromJson(response);
-  }
+  ) async => contact;
 
   Future<void> updateEmergencyContact(
     String id,
     EmergencyContactModel contact,
   ) async {
-    await _apiClient.put(
-      '/profile/emergency-contacts/$id',
-      contact.toJson(),
-      authenticated: true,
-    );
+    // Contacts are persisted as part of PATCH /drivers/profile.
   }
 
   Future<void> deleteEmergencyContact(String id) async {
-    await _apiClient.delete(
-      '/profile/emergency-contacts/$id',
-      authenticated: true,
-    );
+    // Contacts are persisted as part of PATCH /drivers/profile.
   }
 }

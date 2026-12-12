@@ -149,6 +149,80 @@ class CommsMessage {
   }
 }
 
+class SocialChatChannel {
+  const SocialChatChannel({
+    required this.id,
+    required this.name,
+    this.operatorName,
+  });
+
+  final String id;
+  final String name;
+  final String? operatorName;
+
+  factory SocialChatChannel.fromJson(Map<String, dynamic> json) {
+    final id = json['id'];
+    final name = json['name'];
+    if (id is! String || name is! String) {
+      throw const FormatException('Invalid social chat channel payload.');
+    }
+    return SocialChatChannel(
+      id: id,
+      name: name,
+      operatorName: json['operator_name'] as String?,
+    );
+  }
+}
+
+class SocialChatMessage {
+  const SocialChatMessage({
+    required this.id,
+    required this.channelId,
+    required this.senderId,
+    required this.senderName,
+    required this.content,
+    required this.createdAt,
+    this.senderAvatarUrl,
+  });
+
+  final String id;
+  final String channelId;
+  final String senderId;
+  final String senderName;
+  final String content;
+  final DateTime createdAt;
+  final String? senderAvatarUrl;
+
+  factory SocialChatMessage.fromJson(Map<String, dynamic> json) {
+    final id = json['id'];
+    final channelId = json['channel_id'];
+    final senderId = json['sender_id'];
+    final senderName = json['sender_name'];
+    final content = json['content'];
+    final createdAt = json['created_at'];
+    final parsedDate = createdAt is String
+        ? DateTime.tryParse(createdAt)
+        : null;
+    if (id is! String ||
+        channelId is! String ||
+        senderId is! String ||
+        senderName is! String ||
+        content is! String ||
+        parsedDate == null) {
+      throw const FormatException('Invalid social chat message payload.');
+    }
+    return SocialChatMessage(
+      id: id,
+      channelId: channelId,
+      senderId: senderId,
+      senderName: senderName,
+      content: content,
+      createdAt: parsedDate,
+      senderAvatarUrl: json['sender_avatar_url'] as String?,
+    );
+  }
+}
+
 class RadioQueueEntry {
   const RadioQueueEntry({
     required this.queueId,

@@ -39,6 +39,8 @@ class ProfileIdentityCard extends StatelessWidget {
     required this.accountId,
     required this.serviceProvider,
     required this.faceIdStatus,
+    required this.avatarUrl,
+    required this.onChangePhoto,
   });
 
   final String name;
@@ -47,6 +49,8 @@ class ProfileIdentityCard extends StatelessWidget {
   final String accountId;
   final String serviceProvider;
   final String faceIdStatus;
+  final String? avatarUrl;
+  final VoidCallback onChangePhoto;
 
   @override
   Widget build(BuildContext context) {
@@ -56,31 +60,40 @@ class ProfileIdentityCard extends StatelessWidget {
         Stack(
           alignment: Alignment.bottomRight,
           children: [
-            Container(
-              width: 76 * scale,
-              height: 76 * scale,
-              decoration: BoxDecoration(
-                color: const Color(0xFFE3E3E8),
-                shape: BoxShape.circle,
-                border: Border.all(
-                  color: const Color(0xFFB7B7BC),
-                  width: 2 * scale,
+            GestureDetector(
+              onTap: onChangePhoto,
+              child: Container(
+                width: 76 * scale,
+                height: 76 * scale,
+                decoration: BoxDecoration(
+                  color: const Color(0xFFE3E3E8),
+                  shape: BoxShape.circle,
+                  border: Border.all(
+                    color: const Color(0xFFB7B7BC),
+                    width: 2 * scale,
+                  ),
                 ),
-              ),
-              child: Icon(
-                Icons.person,
-                color: Color(0xFF8D8E94),
-                size: 49 * scale,
+                clipBehavior: Clip.antiAlias,
+                child: avatarUrl != null && avatarUrl!.startsWith('http')
+                    ? Image.network(avatarUrl!, fit: BoxFit.cover)
+                    : Icon(
+                        Icons.person,
+                        color: Color(0xFF8D8E94),
+                        size: 49 * scale,
+                      ),
               ),
             ),
-            Container(
-              width: 23 * scale,
-              height: 23 * scale,
-              decoration: const BoxDecoration(
-                color: Color(0xFFE6001A),
-                shape: BoxShape.circle,
+            GestureDetector(
+              onTap: onChangePhoto,
+              child: Container(
+                width: 23 * scale,
+                height: 23 * scale,
+                decoration: const BoxDecoration(
+                  color: Color(0xFFE6001A),
+                  shape: BoxShape.circle,
+                ),
+                child: Icon(Icons.edit, color: Colors.white, size: 14 * scale),
               ),
-              child: Icon(Icons.edit, color: Colors.white, size: 14 * scale),
             ),
           ],
         ),

@@ -12,6 +12,7 @@ import '../widgets/comms_header.dart';
 import '../widgets/comms_map_panel.dart';
 import '../widgets/comms_mode_switcher.dart';
 import '../widgets/social_voice_panel.dart';
+import '../widgets/social_chat_panel.dart';
 
 class CommsPage extends StatefulWidget {
   const CommsPage({super.key, this.controller});
@@ -68,25 +69,32 @@ class _CommsPageState extends State<CommsPage> {
             children: [
               const CommsHeader(),
               const SizedBox(height: 18),
-              SocialVoicePanel(controller: _controller),
-              const SizedBox(height: 10),
               CommsModeSwitcher(
                 mode: _controller.mode,
                 onModeSelected: _controller.selectMode,
               ),
               const SizedBox(height: 10),
+              if (_controller.mode == CommsMode.radioChat) ...[
+                SocialVoicePanel(controller: _controller),
+                const SizedBox(height: 10),
+              ],
               Expanded(
                 child: AnimatedSwitcher(
                   duration: const Duration(milliseconds: 220),
-                  child: _controller.mode == CommsMode.nearbyMap
-                      ? CommsMapPanel(
-                          key: const ValueKey(CommsMode.nearbyMap),
-                          controller: _controller,
-                        )
-                      : SingleChildScrollView(
-                          key: ValueKey(CommsMode.radioChat),
-                          child: CommsChatPanel(controller: _controller),
-                        ),
+                  child: switch (_controller.mode) {
+                    CommsMode.nearbyMap => CommsMapPanel(
+                      key: const ValueKey(CommsMode.nearbyMap),
+                      controller: _controller,
+                    ),
+                    CommsMode.radioChat => SingleChildScrollView(
+                      key: ValueKey(CommsMode.radioChat),
+                      child: CommsChatPanel(controller: _controller),
+                    ),
+                    CommsMode.socialChat => SocialChatPanel(
+                      key: const ValueKey(CommsMode.socialChat),
+                      controller: _controller,
+                    ),
+                  },
                 ),
               ),
             ],

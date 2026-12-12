@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:bantai_rider_app/domain/entities/pi_clip_data.dart';
 import 'package:bantai_rider_app/domain/entities/pi_health_data.dart';
 import 'package:bantai_rider_app/data/services/pi_recording_service.dart';
+import 'package:bantai_rider_app/core/network/api_client.dart';
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 
@@ -32,17 +33,22 @@ class ScanController extends ChangeNotifier {
   ScanController({
     ProvisioningService? provisioningService,
     PiRecordingService? recordingService,
-  })  : _provisioningService = provisioningService ?? ProvisioningService(),
-        _recordingService = recordingService ?? PiRecordingService();
+    ApiClient? apiClient,
+  }) : _provisioningService = provisioningService ?? ProvisioningService(),
+       _recordingService = recordingService ?? PiRecordingService(),
+       _apiClient = apiClient ?? ApiClient();
 
   final ProvisioningService _provisioningService;
   final PiRecordingService _recordingService;
+  final ApiClient _apiClient;
 
   ScanMode _mode = ScanMode.camera;
   bool _isDownloading = false;
   bool _isPaired = true;
   bool _isPairing = false;
   bool _isProvisioning = false;
+  bool _isRegisteringDevice = false;
+  String? _registrationError;
   String? _pairingError;
   String? _lastScannedCode;
 
@@ -67,6 +73,8 @@ class ScanController extends ChangeNotifier {
   bool get isPaired => _isPaired;
   bool get isPairing => _isPairing;
   String? get pairingError => _pairingError;
+  bool get isRegisteringDevice => _isRegisteringDevice;
+  String? get registrationError => _registrationError;
   String? get lastScannedCode => _lastScannedCode;
 
   ProvisioningStep get provisioningStep => _provisioningStep;
@@ -297,6 +305,7 @@ class ScanController extends ChangeNotifier {
 
     _isProvisioning = true;
     _pairingError = null;
+    _registrationError = null;
 
     try {
       // Step 1: Connect to Pi via BLE
@@ -340,6 +349,7 @@ class ScanController extends ChangeNotifier {
         _isPaired = true;
         notifyListeners();
         await _provisioningService.disconnect();
+        unawaited(registerProvisionedDevice());
         return true;
       } else {
         _pairingError = 'Failed to send hotspot credentials';
@@ -360,6 +370,28 @@ class ScanController extends ChangeNotifier {
     }
   }
 
+  Future<bool> registerProvisionedDevice() async {
+    final identity = _scannedPiIdentity;
+    if (identity == null || _isRegisteringDevice) return false;
+
+    _isRegisteringDevice = true;
+    _registrationError = null;
+    notifyListeners();
+    try {
+      await _apiClient.post(NetworkSettings.deviceRegistrationPath, {
+        'hardwareSerial': identity.deviceId,
+      });
+      return true;
+    } catch (error) {
+      _registrationError =
+          'Device setup completed, but backend registration failed: $error';
+      return false;
+    } finally {
+      _isRegisteringDevice = false;
+      if (!_isDisposed) notifyListeners();
+    }
+  }
+
   void resetProvisioning() {
     unawaited(_provisioningService.disconnect());
     _isProvisioning = false;
@@ -371,6 +403,7 @@ class ScanController extends ChangeNotifier {
     _piHealth = null;
     _piStreamCandidates = const [];
     _pairingError = null;
+    _registrationError = null;
     notifyListeners();
   }
 

@@ -6,6 +6,8 @@ abstract interface class ProfileRepository {
   Future<RiderProfile> getRiderProfile();
   
   Future<void> updateRiderProfile(RiderProfile profile);
+
+  Future<void> updateEmergencyContacts(List<EmergencyContact> contacts);
   
   Future<SosBroadcast> getSosBroadcast();
   

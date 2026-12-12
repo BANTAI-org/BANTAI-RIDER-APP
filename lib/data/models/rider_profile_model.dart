@@ -1,4 +1,5 @@
 import '../../domain/entities/rider_profile.dart';
+import '../../domain/entities/emergency_contact.dart';
 import 'emergency_contact_model.dart';
 
 class RiderProfileModel extends RiderProfile {
@@ -10,6 +11,7 @@ class RiderProfileModel extends RiderProfile {
     super.birthday,
     super.gender,
     super.emailAddress,
+    super.avatarUrl,
     super.phoneNumber,
     super.address,
     super.licenseNumber,
@@ -38,6 +40,7 @@ class RiderProfileModel extends RiderProfile {
       lastName: _stringValue(json['l_name']),
       birthday: _stringValue(json['date_of_birth']),
       emailAddress: _stringValue(json['email']),
+      avatarUrl: _stringValue(json['avatar_url']),
       phoneNumber: _stringValue(json['m_number']),
       address: _stringValue(json['address']),
       licenseNumber: _stringValue(json['license_number']),
@@ -87,6 +90,13 @@ class RiderProfileModel extends RiderProfile {
 
   Map<String, dynamic> toPatchJson(RiderProfile original) {
     final patch = <String, dynamic>{};
+    final currentAvatar = avatarUrl?.trim();
+    final originalAvatar = original.avatarUrl?.trim();
+    if (currentAvatar != originalAvatar) {
+      patch['avatar_url'] = (currentAvatar == null || currentAvatar.isEmpty)
+          ? null
+          : currentAvatar;
+    }
     final currentFirst = firstName?.trim();
     final originalFirst = original.firstName?.trim();
     if (currentFirst != originalFirst &&
@@ -209,7 +219,7 @@ class RiderProfileModel extends RiderProfile {
           : currentMedical;
     }
 
-    if (emergencyContacts != original.emergencyContacts) {
+    if (!_sameContacts(emergencyContacts, original.emergencyContacts)) {
       if (emergencyContacts.isNotEmpty) {
         patch['emergency_contacts'] = emergencyContacts
             .map(
@@ -232,6 +242,23 @@ class RiderProfileModel extends RiderProfile {
       }
     }
     return patch;
+  }
+
+  bool _sameContacts(
+    List<EmergencyContact> current,
+    List<EmergencyContact> original,
+  ) {
+    if (current.length != original.length) return false;
+    for (var index = 0; index < current.length; index++) {
+      final a = current[index];
+      final b = original[index];
+      if (a.name.trim() != b.name.trim() ||
+          a.relation.trim() != b.relation.trim() ||
+          a.phoneNumber.trim() != b.phoneNumber.trim()) {
+        return false;
+      }
+    }
+    return true;
   }
 
   Map<String, dynamic> toJson() {
@@ -272,6 +299,7 @@ class RiderProfileModel extends RiderProfile {
       birthday: entity.birthday,
       gender: entity.gender,
       emailAddress: entity.emailAddress,
+      avatarUrl: entity.avatarUrl,
       phoneNumber: entity.phoneNumber,
       address: entity.address,
       licenseNumber: entity.licenseNumber,

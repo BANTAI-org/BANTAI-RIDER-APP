@@ -79,6 +79,40 @@ class _ProvisioningDialogState extends State<ProvisioningDialog> {
             textAlign: TextAlign.center,
             style: TextStyle(color: Colors.grey),
           ),
+          const SizedBox(height: 12),
+          if (widget.controller.isRegisteringDevice)
+            const Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                SizedBox(
+                  width: 16,
+                  height: 16,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                ),
+                SizedBox(width: 8),
+                Text('Registering device...'),
+              ],
+            )
+          else if (widget.controller.registrationError != null)
+            Column(
+              children: [
+                Text(
+                  widget.controller.registrationError!,
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(color: Colors.red),
+                ),
+                TextButton(
+                  onPressed: widget.controller.registerProvisionedDevice,
+                  child: const Text('Retry registration'),
+                ),
+              ],
+            )
+          else
+            const Text(
+              'Device registered with the backend.',
+              textAlign: TextAlign.center,
+              style: TextStyle(color: Colors.green),
+            ),
         ],
       );
     }
@@ -105,10 +139,7 @@ class _ProvisioningDialogState extends State<ProvisioningDialog> {
         children: [
           const CircularProgressIndicator(),
           const SizedBox(height: 16),
-          Text(
-            _statusMessage(step),
-            textAlign: TextAlign.center,
-          ),
+          Text(_statusMessage(step), textAlign: TextAlign.center),
           if (identity != null) ...[
             const SizedBox(height: 8),
             Text(
@@ -159,7 +190,10 @@ class _ProvisioningDialogState extends State<ProvisioningDialog> {
                 labelText: 'Hotspot SSID',
                 hintText: 'Your hotspot name',
                 border: OutlineInputBorder(),
-                contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+                contentPadding: EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 12,
+                ),
               ),
               validator: (value) {
                 if (value == null || value.trim().isEmpty) {
@@ -176,10 +210,16 @@ class _ProvisioningDialogState extends State<ProvisioningDialog> {
                 labelText: 'Hotspot Password',
                 hintText: 'Your hotspot password',
                 border: const OutlineInputBorder(),
-                contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+                contentPadding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 12,
+                ),
                 suffixIcon: IconButton(
-                  icon: Icon(_obscurePassword ? Icons.visibility : Icons.visibility_off),
-                  onPressed: () => setState(() => _obscurePassword = !_obscurePassword),
+                  icon: Icon(
+                    _obscurePassword ? Icons.visibility : Icons.visibility_off,
+                  ),
+                  onPressed: () =>
+                      setState(() => _obscurePassword = !_obscurePassword),
                 ),
               ),
               validator: (value) {
@@ -241,7 +281,9 @@ class _ProvisioningDialogState extends State<ProvisioningDialog> {
         step == ProvisioningStep.sendingCredentials) {
       return [
         TextButton(
-          onPressed: _isProvisioning ? null : () => Navigator.of(context).pop(false),
+          onPressed: _isProvisioning
+              ? null
+              : () => Navigator.of(context).pop(false),
           child: const Text('Cancel'),
         ),
       ];
@@ -304,9 +346,7 @@ Future<bool?> showProvisioningDialog(
   return showDialog<bool>(
     context: context,
     barrierDismissible: false,
-    builder: (context) => ProvisioningDialog(
-      controller: controller,
-      onProvision: onProvision,
-    ),
+    builder: (context) =>
+        ProvisioningDialog(controller: controller, onProvision: onProvision),
   );
 }

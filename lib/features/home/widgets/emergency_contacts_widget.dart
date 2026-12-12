@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
 import '../../../domain/entities/emergency_contact.dart';
 import '../controllers/profile_controller.dart';
 
@@ -12,15 +14,41 @@ class EmergencyContactsPage extends StatefulWidget {
 }
 
 class _EmergencyContactsPageState extends State<EmergencyContactsPage> {
-  List<EmergencyContact> get _contacts => widget.controller?.emergencyContacts ?? [];
+  List<EmergencyContact> get _contacts =>
+      widget.controller?.emergencyContacts ?? [];
+
+  @override
+  void initState() {
+    super.initState();
+    widget.controller?.addListener(_onContactsChanged);
+  }
+
+  @override
+  void didUpdateWidget(covariant EmergencyContactsPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.controller != widget.controller) {
+      oldWidget.controller?.removeListener(_onContactsChanged);
+      widget.controller?.addListener(_onContactsChanged);
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.controller?.removeListener(_onContactsChanged);
+    super.dispose();
+  }
+
+  void _onContactsChanged() {
+    if (mounted) setState(() {});
+  }
 
   void _addContact() {
+    final controller = widget.controller;
+    if (controller == null || _contacts.length >= 3) return;
     Navigator.of(context).push(
       MaterialPageRoute(
         builder: (context) => AddEmergencyContactPage(
-          onContactAdded: (contact) {
-            widget.controller?.addEmergencyContact(contact);
-          },
+          onContactAdded: controller.addEmergencyContact,
           currentContactCount: _contacts.length,
         ),
       ),
@@ -28,17 +56,63 @@ class _EmergencyContactsPageState extends State<EmergencyContactsPage> {
   }
 
   void _editContact(int index) {
+    final controller = widget.controller;
+    if (controller == null || index < 0 || index >= _contacts.length) return;
     Navigator.of(context).push(
       MaterialPageRoute(
         builder: (context) => AddEmergencyContactPage(
           existingContact: _contacts[index],
-          onContactAdded: (contact) {
-            widget.controller?.updateEmergencyContact(index, contact);
-          },
+          onContactAdded: (contact) =>
+              controller.updateEmergencyContact(index, contact),
           currentContactCount: _contacts.length,
         ),
       ),
     );
+  }
+
+  Future<void> _deleteContact(int index) async {
+    final controller = widget.controller;
+    if (controller == null || index < 0 || index >= _contacts.length) return;
+    if (_contacts.length == 1) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('At least one emergency contact is required.'),
+        ),
+      );
+      return;
+    }
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Delete emergency contact?'),
+        content: Text('Remove ${_contacts[index].name} from your contacts?'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    try {
+      await controller.removeEmergencyContact(index);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Emergency contact deleted.')),
+        );
+      }
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Could not delete contact: $error')),
+        );
+      }
+    }
   }
 
   @override
@@ -72,10 +146,7 @@ class _EmergencyContactsPageState extends State<EmergencyContactsPage> {
             children: [
               const Text(
                 'Contacts',
-                style: TextStyle(
-                  fontSize: 32,
-                  fontWeight: FontWeight.w700,
-                ),
+                style: TextStyle(fontSize: 32, fontWeight: FontWeight.w700),
               ),
               const SizedBox(height: 8),
               const Text(
@@ -105,10 +176,7 @@ class _EmergencyContactsPageState extends State<EmergencyContactsPage> {
                   child: const Center(
                     child: Text(
                       'No emergency contacts added',
-                      style: TextStyle(
-                        fontSize: 14,
-                        color: Color(0xFF8C8D93),
-                      ),
+                      style: TextStyle(fontSize: 14, color: Color(0xFF8C8D93)),
                     ),
                   ),
                 ),
@@ -120,6 +188,8 @@ class _EmergencyContactsPageState extends State<EmergencyContactsPage> {
                   child: _ContactCard(
                     contact: contact,
                     onTap: () => _editContact(index),
+                    onDelete: () => _deleteContact(index),
+                    canDelete: _contacts.length > 1,
                   ),
                 );
               }),
@@ -141,10 +211,14 @@ class _ContactCard extends StatelessWidget {
   const _ContactCard({
     required this.contact,
     required this.onTap,
+    required this.onDelete,
+    required this.canDelete,
   });
 
   final EmergencyContact contact;
   final VoidCallback onTap;
+  final VoidCallback onDelete;
+  final bool canDelete;
 
   @override
   Widget build(BuildContext context) {
@@ -204,7 +278,10 @@ class _ContactCard extends StatelessWidget {
             ),
             if (contact.isFirstCall)
               Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 4,
+                ),
                 decoration: BoxDecoration(
                   color: const Color(0xFFFFEBEC),
                   borderRadius: BorderRadius.circular(6),
@@ -218,6 +295,16 @@ class _ContactCard extends StatelessWidget {
                   ),
                 ),
               ),
+            IconButton(
+              tooltip: 'Edit contact',
+              onPressed: onTap,
+              icon: const Icon(Icons.edit_outlined, color: Color(0xFF6B6C72)),
+            ),
+            IconButton(
+              tooltip: canDelete ? 'Delete contact' : 'One contact is required',
+              onPressed: onDelete,
+              icon: const Icon(Icons.delete_outline, color: Color(0xFFE51D24)),
+            ),
           ],
         ),
       ),
@@ -245,10 +332,7 @@ class _AddContactCard extends StatelessWidget {
         decoration: BoxDecoration(
           color: Colors.white,
           borderRadius: BorderRadius.circular(16),
-          border: Border.all(
-            color: const Color(0xFFE5E5E7),
-            width: 1.5,
-          ),
+          border: Border.all(color: const Color(0xFFE5E5E7), width: 1.5),
         ),
         child: Row(
           children: [
@@ -259,11 +343,7 @@ class _AddContactCard extends StatelessWidget {
                 color: const Color(0xFFF5F5F7),
                 borderRadius: BorderRadius.circular(10),
               ),
-              child: const Icon(
-                Icons.add,
-                size: 22,
-                color: Color(0xFF6B6C72),
-              ),
+              child: const Icon(Icons.add, size: 22, color: Color(0xFF6B6C72)),
             ),
             const SizedBox(width: 12),
             Expanded(
@@ -281,10 +361,7 @@ class _AddContactCard extends StatelessWidget {
                   const SizedBox(height: 2),
                   const Text(
                     'Reached if your primary contact doesn\'t answer',
-                    style: TextStyle(
-                      fontSize: 13,
-                      color: Color(0xFF8C8D93),
-                    ),
+                    style: TextStyle(fontSize: 13, color: Color(0xFF8C8D93)),
                   ),
                 ],
               ),
@@ -304,7 +381,7 @@ class AddEmergencyContactPage extends StatefulWidget {
     this.existingContact,
   });
 
-  final Function(EmergencyContact) onContactAdded;
+  final Future<void> Function(EmergencyContact) onContactAdded;
   final int currentContactCount;
   final EmergencyContact? existingContact;
 
@@ -314,41 +391,101 @@ class AddEmergencyContactPage extends StatefulWidget {
 }
 
 class _AddEmergencyContactPageState extends State<AddEmergencyContactPage> {
+  static const _relations = <String>[
+    'spouse',
+    'parent',
+    'child',
+    'sibling',
+    'relative',
+    'friend',
+    'guardian',
+    'other',
+  ];
+
   final _formKey = GlobalKey<FormState>();
   late final TextEditingController _nameController;
-  late final TextEditingController _relationController;
   late final TextEditingController _phoneController;
-  late bool _isFirstCall;
+  String? _selectedRelation;
+  bool _isSaving = false;
 
   @override
   void initState() {
     super.initState();
     final existing = widget.existingContact;
     _nameController = TextEditingController(text: existing?.name);
-    _relationController = TextEditingController(text: existing?.relation);
-    _phoneController = TextEditingController(text: existing?.phoneNumber);
-    _isFirstCall = existing?.isFirstCall ?? false;
+    _phoneController = TextEditingController(
+      text: _nationalNumber(existing?.phoneNumber ?? ''),
+    );
+    final relation = existing?.relation.trim().toLowerCase();
+    _selectedRelation = relation == null || relation.isEmpty
+        ? null
+        : (_relations.contains(relation) ? relation : 'other');
   }
 
   @override
   void dispose() {
     _nameController.dispose();
-    _relationController.dispose();
     _phoneController.dispose();
     super.dispose();
   }
 
-  void _saveContact() {
-    if (_formKey.currentState?.validate() ?? false) {
+  Future<void> _saveContact() async {
+    if (_isSaving || !(_formKey.currentState?.validate() ?? false)) return;
+    final digits = _phoneController.text.replaceAll(RegExp(r'\D'), '');
+    final nationalNumber = digits.startsWith('0')
+        ? digits.substring(1)
+        : digits;
+    if (!RegExp(r'^9\d{9}$').hasMatch(nationalNumber)) {
+      _formKey.currentState?.validate();
+      return;
+    }
+    setState(() => _isSaving = true);
+    try {
       final contact = EmergencyContact(
         name: _nameController.text.trim(),
-        relation: _relationController.text.trim(),
-        phoneNumber: _phoneController.text.trim(),
-        isFirstCall: _isFirstCall,
+        relation: _selectedRelation!,
+        phoneNumber: '+63$nationalNumber',
       );
-      widget.onContactAdded(contact);
-      Navigator.of(context).pop();
+      await widget.onContactAdded(contact);
+      if (mounted) Navigator.of(context).pop();
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Could not save contact: $error')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _isSaving = false);
     }
+  }
+
+  static String _nationalNumber(String value) {
+    var digits = value.replaceAll(RegExp(r'\D'), '');
+    if (digits.startsWith('63')) digits = digits.substring(2);
+    if (digits.startsWith('0')) digits = digits.substring(1);
+    return digits;
+  }
+
+  void _formatPhoneInput() {
+    final digits = _phoneController.text.replaceAll(RegExp(r'\D'), '');
+    final national = digits.startsWith('0') ? digits.substring(1) : digits;
+    final capped = national.length > 10 ? national.substring(0, 10) : national;
+    if (capped != _phoneController.text) {
+      _phoneController.value = TextEditingValue(
+        text: capped,
+        selection: TextSelection.collapsed(offset: capped.length),
+      );
+    }
+  }
+
+  String? _validatePhone(String? value) {
+    final digits = (value ?? '').replaceAll(RegExp(r'\D'), '');
+    final nationalNumber = digits.startsWith('0')
+        ? digits.substring(1)
+        : digits;
+    return RegExp(r'^9\d{9}$').hasMatch(nationalNumber)
+        ? null
+        : 'Enter 10 digits after +63.';
   }
 
   @override
@@ -375,7 +512,7 @@ class _AddEmergencyContactPageState extends State<AddEmergencyContactPage> {
         centerTitle: false,
         actions: [
           TextButton(
-            onPressed: _saveContact,
+            onPressed: _isSaving ? null : _saveContact,
             child: const Text(
               'Save',
               style: TextStyle(
@@ -413,68 +550,51 @@ class _AddEmergencyContactPageState extends State<AddEmergencyContactPage> {
                       value?.trim().isEmpty ?? true ? 'Name is required' : null,
                 ),
                 const SizedBox(height: 16),
-                _buildTextField(
-                  controller: _relationController,
-                  label: 'Relationship',
-                  hint: 'e.g., Sister, Brother, Friend',
-                  validator: (value) => value?.trim().isEmpty ?? true
-                      ? 'Relationship is required'
-                      : null,
+                DropdownButtonFormField<String>(
+                  value: _selectedRelation,
+                  decoration: InputDecoration(
+                    labelText: 'Relationship',
+                    filled: true,
+                    fillColor: Colors.white,
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(12),
+                      borderSide: const BorderSide(color: Color(0xFFE5E5E7)),
+                    ),
+                    enabledBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(12),
+                      borderSide: const BorderSide(color: Color(0xFFE5E5E7)),
+                    ),
+                  ),
+                  items: _relations
+                      .map(
+                        (relation) => DropdownMenuItem(
+                          value: relation,
+                          child: Text(
+                            '${relation[0].toUpperCase()}${relation.substring(1)}',
+                          ),
+                        ),
+                      )
+                      .toList(),
+                  onChanged: (value) =>
+                      setState(() => _selectedRelation = value),
+                  validator: (value) =>
+                      value == null ? 'Relationship is required' : null,
                 ),
                 const SizedBox(height: 16),
                 _buildTextField(
                   controller: _phoneController,
                   label: 'Phone number',
-                  hint: '+63 900 000 0000',
+                  hint: '9XX XXX XXXX',
                   keyboardType: TextInputType.phone,
-                  validator: (value) => value?.trim().isEmpty ?? true
-                      ? 'Phone number is required'
-                      : null,
+                  validator: _validatePhone,
+                  prefixText: '+63 ',
+                  onChanged: (_) => _formatPhoneInput(),
+                  inputFormatters: <TextInputFormatter>[
+                    FilteringTextInputFormatter.digitsOnly,
+                    LengthLimitingTextInputFormatter(11),
+                  ],
                 ),
                 const SizedBox(height: 24),
-                Container(
-                  padding: const EdgeInsets.all(16),
-                  decoration: BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            const Text(
-                              'Set as first call',
-                              style: TextStyle(
-                                fontSize: 15,
-                                fontWeight: FontWeight.w600,
-                                color: Colors.black,
-                              ),
-                            ),
-                            const SizedBox(height: 2),
-                            const Text(
-                              'Called first in an emergency',
-                              style: TextStyle(
-                                fontSize: 13,
-                                color: Color(0xFF8C8D93),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      Switch(
-                        value: _isFirstCall,
-                        onChanged: (value) {
-                          setState(() {
-                            _isFirstCall = value;
-                          });
-                        },
-                        activeThumbColor: const Color(0xFFE51D24),
-                      ),
-                    ],
-                  ),
-                ),
               ],
             ),
           ),
@@ -489,6 +609,9 @@ class _AddEmergencyContactPageState extends State<AddEmergencyContactPage> {
     required String hint,
     TextInputType? keyboardType,
     String? Function(String?)? validator,
+    String? prefixText,
+    ValueChanged<String>? onChanged,
+    List<TextInputFormatter>? inputFormatters,
   }) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -506,24 +629,21 @@ class _AddEmergencyContactPageState extends State<AddEmergencyContactPage> {
           controller: controller,
           keyboardType: keyboardType,
           validator: validator,
+          onChanged: onChanged,
+          inputFormatters: inputFormatters,
           decoration: InputDecoration(
             hintText: hint,
-            hintStyle: const TextStyle(
-              color: Color(0xFFB8B9BE),
-            ),
+            hintStyle: const TextStyle(color: Color(0xFFB8B9BE)),
+            prefixText: prefixText,
             filled: true,
             fillColor: Colors.white,
             border: OutlineInputBorder(
               borderRadius: BorderRadius.circular(12),
-              borderSide: const BorderSide(
-                color: Color(0xFFE5E5E7),
-              ),
+              borderSide: const BorderSide(color: Color(0xFFE5E5E7)),
             ),
             enabledBorder: OutlineInputBorder(
               borderRadius: BorderRadius.circular(12),
-              borderSide: const BorderSide(
-                color: Color(0xFFE5E5E7),
-              ),
+              borderSide: const BorderSide(color: Color(0xFFE5E5E7)),
             ),
             focusedBorder: OutlineInputBorder(
               borderRadius: BorderRadius.circular(12),
@@ -534,9 +654,7 @@ class _AddEmergencyContactPageState extends State<AddEmergencyContactPage> {
             ),
             errorBorder: OutlineInputBorder(
               borderRadius: BorderRadius.circular(12),
-              borderSide: const BorderSide(
-                color: Colors.redAccent,
-              ),
+              borderSide: const BorderSide(color: Colors.redAccent),
             ),
             contentPadding: const EdgeInsets.symmetric(
               horizontal: 16,

@@ -58,6 +58,7 @@ class NetworkSettings {
   static const String healthPath = '/health';
   static const String googleSignInPath = '/auth/google';
   static const String driverRegistrationPath = '/drivers/register';
+  static const String deviceRegistrationPath = '/devices/register';
   static const String refreshPath = '/auth/refresh';
   static const String logoutPath = '/auth/logout';
   static const String otpSendPath = '/sms/otp/send';
@@ -79,13 +80,18 @@ class NetworkSettings {
   static const String manualSosPath = incidentsPath;
   static const String openIncidentsPath = '$incidentsPath/all';
   static const String activeCommsChannelPath = '/comms/active';
-    static String incidentCommsJoinPath(String incidentId) =>
+  static String incidentCommsJoinPath(String incidentId) =>
       '/comms/${Uri.encodeComponent(incidentId)}/join';
-    static String commsRadioRequestPath(String channelId) =>
+  static String commsRadioRequestPath(String channelId) =>
       '/comms/${Uri.encodeComponent(channelId)}/radio/request';
-    static String commsRadioReleasePath(String channelId) =>
+  static String commsRadioReleasePath(String channelId) =>
       '/comms/${Uri.encodeComponent(channelId)}/radio/release';
   static const String socialVoiceJoinPath = '/social-comms/voice/join';
+  static const String socialChatLoungePath = '/social-comms/chat/my-lounge';
+  static String socialChatJoinPath(String channelId) =>
+      '/social-comms/chat/${Uri.encodeComponent(channelId)}/join';
+  static String socialChatMessagesPath(String channelId) =>
+      '/social-comms/chat/${Uri.encodeComponent(channelId)}/messages';
   static String commsMessagesPath(String channelId) =>
       '/comms/${Uri.encodeComponent(channelId)}/messages';
   static String commsRadioQueuePath(String channelId) =>
@@ -97,12 +103,15 @@ class NetworkSettings {
   static const String incidentSocketNamespace = '/incidents';
   static const String gpsSocketNamespace = '/gps';
   static const String commsSocketNamespace = '/comms';
+  static const String socialCommsSocketNamespace = '/social-comms';
   static const String socialVoiceSocketNamespace = '/social-voice';
   static String get incidentSocketUrl =>
       '$commsSocketBaseUrl$incidentSocketNamespace';
   static String get gpsSocketUrl => '$commsSocketBaseUrl$gpsSocketNamespace';
   static String get commsSocketUrl =>
       '$commsSocketBaseUrl$commsSocketNamespace';
+  static String get socialCommsSocketUrl =>
+      '$commsSocketBaseUrl$socialCommsSocketNamespace';
   static String get socialVoiceSocketUrl =>
       '$commsSocketBaseUrl$socialVoiceSocketNamespace';
 

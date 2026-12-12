@@ -9,6 +9,7 @@ class RiderProfile {
     this.birthday,
     this.gender,
     this.emailAddress,
+    this.avatarUrl,
     this.phoneNumber,
     this.address,
     this.licenseNumber,
@@ -36,6 +37,7 @@ class RiderProfile {
   final String? birthday;
   final String? gender;
   final String? emailAddress;
+  final String? avatarUrl;
   final String? phoneNumber;
   final String? address;
   final String? licenseNumber;

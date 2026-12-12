@@ -11,6 +11,7 @@ import '../../../data/services/realtimekit_voice_service.dart';
 import '../../../data/services/location_service.dart';
 import '../../../data/services/rescue_sockets.dart';
 import '../../../domain/entities/incident_sos.dart';
+import '../../../domain/entities/open_incident.dart';
 import '../../../domain/repositories/sos_repository.dart';
 
 class RescueController extends ChangeNotifier {
@@ -47,6 +48,7 @@ class RescueController extends ChangeNotifier {
   int _incidentEventVersion = 0;
   String? _activeIncidentId;
   String? _incidentStatus;
+  List<OpenIncident> _openIncidents = const [];
   String? _voiceChannelId;
   String? _voiceError;
   bool _isVoiceJoining = false;
@@ -86,6 +88,8 @@ class RescueController extends ChangeNotifier {
   bool get isMicQueued => _isMicQueued;
   bool get canRequestMicrophone => _micQueueId == null;
   List<String> get announcements => List.unmodifiable(_announcements);
+  List<OpenIncident> get openIncidents => List.unmodifiable(_openIncidents);
+  String? get activeIncidentId => _activeIncidentId;
 
   String get dispatchedMessage => switch (_incidentStatus) {
     'DETECTED' => 'Incident detected. Rescue coordination has started.',
@@ -152,14 +156,15 @@ class RescueController extends ChangeNotifier {
       if (accessToken == null || accessToken.isEmpty) {
         throw StateError('No signed-in access token is available.');
       }
-
-      await _hydrateOpenIncident();
+      // connect() creates the underlying Socket.IO socket synchronously;
+      // register incident event listeners only after that socket exists.
+      await _socketService.connect(accessToken: accessToken);
       if (_isDisposed) return;
       _incidentSubscriptions
         ..add(_socketService.onIncidentCreated(_handleIncidentCreated))
         ..add(_socketService.onStatusChanged(_handleStatusChanged))
         ..add(_socketService.onTrackingUpdated(_handleTrackingUpdated));
-      await _socketService.connect(accessToken: accessToken);
+      await _hydrateOpenIncident();
     } catch (error, stackTrace) {
       developer.log(
         'Could not initialize rescue socket updates',
@@ -211,6 +216,10 @@ class RescueController extends ChangeNotifier {
       if (_isDisposed) return;
       _activeIncidentId = incidentId;
       _incidentStatus = 'DETECTED';
+      _openIncidents = [
+        OpenIncident(id: incidentId, status: 'DETECTED'),
+        ..._openIncidents.where((incident) => incident.id != incidentId),
+      ];
       _trackingUpdate = null;
       _isRescueActive = true;
       _socketService.joinIncident(incidentId);
@@ -248,9 +257,13 @@ class RescueController extends ChangeNotifier {
     if (!canClearRescue || _isLoading) return;
 
     final incidentId = _activeIncidentId;
+    // Invalidate any open-incident request that started before stand-down.
+    // Otherwise its late response can restore the incident after cancellation.
+    _incidentEventVersion++;
     if (incidentId == null) {
       _isRescueActive = false;
       _incidentStatus = null;
+      _trackingUpdate = null;
       notifyListeners();
       return;
     }
@@ -259,11 +272,20 @@ class RescueController extends ChangeNotifier {
     _actionError = null;
     try {
       await _sosRepository.cancelIncident(incidentId);
+      // Also invalidate requests started while the cancellation was in flight.
+      _incidentEventVersion++;
       if (_activeIncidentId == incidentId) {
+        _openIncidents = _openIncidents
+            .where((incident) => incident.id != incidentId)
+            .toList(growable: false);
         _incidentStatus = 'CANCELLED';
         _activeIncidentId = null;
         _trackingUpdate = null;
-        _isRescueActive = false;
+        if (_openIncidents.isNotEmpty) {
+          _selectIncidentState(_openIncidents.first);
+        } else {
+          _isRescueActive = false;
+        }
         unawaited(disconnectIncidentVoice());
       }
     } catch (error, stackTrace) {
@@ -281,6 +303,10 @@ class RescueController extends ChangeNotifier {
 
   void _handleIncidentCreated(IncidentCreatedEvent event) {
     _incidentEventVersion++;
+    _openIncidents = [
+      OpenIncident(id: event.incidentId, status: 'DETECTED'),
+      ..._openIncidents.where((incident) => incident.id != event.incidentId),
+    ];
     _activeIncidentId = event.incidentId;
     _incidentStatus = 'DETECTED';
     _trackingUpdate = null;
@@ -296,11 +322,23 @@ class RescueController extends ChangeNotifier {
     if (event.incidentId != _activeIncidentId) return;
 
     _incidentStatus = event.status;
+    _openIncidents = _openIncidents
+        .map(
+          (incident) => incident.id == event.incidentId
+              ? OpenIncident(id: incident.id, status: event.status)
+              : incident,
+        )
+        .where((incident) => !_isTerminalIncidentStatus(incident.status))
+        .toList(growable: false);
     _announceStatus(event.status);
     if (event.status == 'RESOLVED' || event.status == 'CANCELLED') {
       _activeIncidentId = null;
       _trackingUpdate = null;
-      _isRescueActive = false;
+      if (_openIncidents.isNotEmpty) {
+        _selectIncidentState(_openIncidents.first);
+      } else {
+        _isRescueActive = false;
+      }
       unawaited(disconnectIncidentVoice());
     }
     notifyListeners();
@@ -370,7 +408,9 @@ class RescueController extends ChangeNotifier {
   Future<void> toggleIncidentMicrophone() async {
     final channelId = _voiceChannelId;
     final commsDataSource = _commsDataSource;
-    if (channelId == null || commsDataSource == null || _isMicActionInProgress) {
+    if (channelId == null ||
+        commsDataSource == null ||
+        _isMicActionInProgress) {
       return;
     }
     _isMicActionInProgress = true;
@@ -518,21 +558,31 @@ class RescueController extends ChangeNotifier {
       final incidents = await _sosRepository.getOpenIncidents();
       if (_isDisposed || eventVersion != _incidentEventVersion) return;
 
-      if (incidents.isEmpty) {
-        if (_activeIncidentId != null) {
+      final openIncidents = incidents
+          .where((incident) => !_isTerminalIncidentStatus(incident.status))
+          .toList(growable: false);
+      _openIncidents = openIncidents;
+
+      if (openIncidents.isEmpty) {
+        _openIncidents = const [];
+        if (_activeIncidentId != null || _isRescueActive) {
           _activeIncidentId = null;
           _incidentStatus = null;
           _trackingUpdate = null;
           _isRescueActive = false;
+          unawaited(disconnectIncidentVoice());
           notifyListeners();
         }
         return;
       }
 
-      final incident = incidents.first;
-      for (final openIncident in incidents) {
+      for (final openIncident in openIncidents) {
         _socketService.joinIncident(openIncident.id);
       }
+      final incident = openIncidents.firstWhere(
+        (candidate) => candidate.id == _activeIncidentId,
+        orElse: () => openIncidents.first,
+      );
       if (_activeIncidentId != incident.id) _trackingUpdate = null;
       _activeIncidentId = incident.id;
       _incidentStatus = incident.status;
@@ -553,6 +603,29 @@ class RescueController extends ChangeNotifier {
     }
   }
 
+  bool _isTerminalIncidentStatus(String status) {
+    final normalized = status.trim().toUpperCase();
+    return normalized == 'CANCELLED' || normalized == 'RESOLVED';
+  }
+
+  void selectIncident(String incidentId) {
+    final incident = _openIncidents.where((item) => item.id == incidentId);
+    if (incident.isEmpty || incidentId == _activeIncidentId) return;
+    unawaited(disconnectIncidentVoice());
+    _selectIncidentState(incident.first);
+    unawaited(connectIncidentVoice());
+    notifyListeners();
+  }
+
+  void _selectIncidentState(OpenIncident incident) {
+    _activeIncidentId = incident.id;
+    _incidentStatus = incident.status;
+    _trackingUpdate = null;
+    _isRescueActive = true;
+    _lastSpokenStatus = null;
+    _announceStatus(incident.status);
+  }
+
   void _notifyIfAlive() {
     if (!_isDisposed) notifyListeners();
   }
@@ -570,7 +643,7 @@ class RescueController extends ChangeNotifier {
       _incidentStatus = 'DETECTED';
       _trackingUpdate = null;
     } else {
-      clearRescue();
+      unawaited(clearRescue());
     }
     notifyListeners();
   }

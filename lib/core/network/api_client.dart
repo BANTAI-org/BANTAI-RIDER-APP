@@ -4,6 +4,7 @@ import 'package:http/http.dart' as http;
 
 import '../constants/network_settings.dart';
 import '../storage/auth_token_storage.dart';
+import '../../data/models/auth_tokens_model.dart';
 
 class ApiClient {
   ApiClient({
@@ -17,6 +18,7 @@ class ApiClient {
   final http.Client _client;
   final AuthTokenStorage _tokenStorage;
   final String _baseUrl;
+  Future<bool>? _refreshInProgress;
 
   Future<Map<String, String>> _headers(
     bool authenticated, {
@@ -38,13 +40,20 @@ class ApiClient {
     String path, {
     bool authenticated = true,
   }) async {
-    final response = await _client
-        .get(
-          Uri.parse('$_baseUrl$path'),
-          headers: await _headers(authenticated),
-        )
-        .timeout(NetworkSettings.requestTimeout);
+    final response = await _send('GET', path, authenticated: authenticated);
+    return _decodeResponse(response);
+  }
 
+  Future<Map<String, dynamic>> getWithQuery(
+    String path,
+    Map<String, String> query, {
+    bool authenticated = true,
+  }) async {
+    final response = await _send(
+      'GET',
+      '$path?${Uri(queryParameters: query).query}',
+      authenticated: authenticated,
+    );
     return _decodeResponse(response);
   }
 
@@ -52,13 +61,7 @@ class ApiClient {
     String path, {
     bool authenticated = true,
   }) async {
-    final response = await _client
-        .get(
-          Uri.parse('$_baseUrl$path'),
-          headers: await _headers(authenticated),
-        )
-        .timeout(NetworkSettings.requestTimeout);
-
+    final response = await _send('GET', path, authenticated: authenticated);
     final decoded = _decodeResponseData(response);
     if (decoded == null) return null;
     if (decoded is! Map) {
@@ -71,13 +74,7 @@ class ApiClient {
     String path, {
     bool authenticated = true,
   }) async {
-    final response = await _client
-        .get(
-          Uri.parse('$_baseUrl$path'),
-          headers: await _headers(authenticated),
-        )
-        .timeout(NetworkSettings.requestTimeout);
-
+    final response = await _send('GET', path, authenticated: authenticated);
     final decoded = _decodeResponseData(response);
     if (decoded is! List) {
       throw const FormatException('Expected the response to be a JSON array.');
@@ -101,14 +98,13 @@ class ApiClient {
     bool authenticated = true,
     String? refreshToken,
   }) async {
-    final response = await _client
-        .post(
-          Uri.parse('$_baseUrl$path'),
-          headers: await _headers(authenticated, refreshToken: refreshToken),
-          body: jsonEncode(body),
-        )
-        .timeout(NetworkSettings.requestTimeout);
-
+    final response = await _send(
+      'POST',
+      path,
+      authenticated: authenticated,
+      refreshToken: refreshToken,
+      body: body,
+    );
     return _decodeResponse(response);
   }
 
@@ -117,14 +113,12 @@ class ApiClient {
     Map<String, dynamic> body, {
     bool authenticated = true,
   }) async {
-    final response = await _client
-        .patch(
-          Uri.parse('$_baseUrl$path'),
-          headers: await _headers(authenticated),
-          body: jsonEncode(body),
-        )
-        .timeout(NetworkSettings.requestTimeout);
-
+    final response = await _send(
+      'PATCH',
+      path,
+      authenticated: authenticated,
+      body: body,
+    );
     return _decodeResponse(response);
   }
 
@@ -133,29 +127,119 @@ class ApiClient {
     Map<String, dynamic> body, {
     bool authenticated = true,
   }) async {
-    final response = await _client
-        .put(
-          Uri.parse('$_baseUrl$path'),
-          headers: await _headers(authenticated),
-          body: jsonEncode(body),
-        )
-        .timeout(NetworkSettings.requestTimeout);
-
+    final response = await _send(
+      'PUT',
+      path,
+      authenticated: authenticated,
+      body: body,
+    );
     return _decodeResponse(response);
+  }
+
+  Future<void> putBytes(
+    String url,
+    List<int> bytes, {
+    required String contentType,
+  }) async {
+    final response = await _client
+        .put(Uri.parse(url), headers: {'Content-Type': contentType}, body: bytes)
+        .timeout(NetworkSettings.requestTimeout);
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      throw ApiException(response.statusCode, 'Image upload failed.');
+    }
   }
 
   Future<Map<String, dynamic>> delete(
     String path, {
     bool authenticated = true,
   }) async {
-    final response = await _client
-        .delete(
-          Uri.parse('$_baseUrl$path'),
-          headers: await _headers(authenticated),
-        )
-        .timeout(NetworkSettings.requestTimeout);
-
+    final response = await _send('DELETE', path, authenticated: authenticated);
     return _decodeResponse(response);
+  }
+
+  Future<http.Response> _send(
+    String method,
+    String path, {
+    required bool authenticated,
+    String? refreshToken,
+    Map<String, dynamic>? body,
+    bool retryAfterRefresh = true,
+  }) async {
+    final uri = Uri.parse('$_baseUrl$path');
+    final headers = await _headers(authenticated, refreshToken: refreshToken);
+    Future<http.Response> send() {
+      final encodedBody = body == null ? null : jsonEncode(body);
+      switch (method) {
+        case 'GET':
+          return _client.get(uri, headers: headers);
+        case 'POST':
+          return _client.post(uri, headers: headers, body: encodedBody);
+        case 'PATCH':
+          return _client.patch(uri, headers: headers, body: encodedBody);
+        case 'PUT':
+          return _client.put(uri, headers: headers, body: encodedBody);
+        case 'DELETE':
+          return _client.delete(uri, headers: headers);
+        default:
+          throw ArgumentError.value(method, 'method');
+      }
+    }
+
+    var response = await send().timeout(NetworkSettings.requestTimeout);
+    if (authenticated &&
+        retryAfterRefresh &&
+        response.statusCode == 401 &&
+        path != NetworkSettings.refreshPath) {
+      if (await _refreshAccessToken()) {
+        response = await _send(
+          method,
+          path,
+          authenticated: authenticated,
+          refreshToken: refreshToken,
+          body: body,
+          retryAfterRefresh: false,
+        );
+      }
+    }
+    return response;
+  }
+
+  Future<bool> _refreshAccessToken() async {
+    final running = _refreshInProgress;
+    if (running != null) return running;
+
+    final refresh = _performRefresh();
+    _refreshInProgress = refresh;
+    try {
+      return await refresh;
+    } finally {
+      _refreshInProgress = null;
+    }
+  }
+
+  Future<bool> _performRefresh() async {
+    final token = await _tokenStorage.readRefreshToken();
+    if (token == null || token.isEmpty) return false;
+    try {
+      final response = await _client
+          .post(
+            Uri.parse('$_baseUrl${NetworkSettings.refreshPath}'),
+            headers: await _headers(false, refreshToken: token),
+            body: '{}',
+          )
+          .timeout(NetworkSettings.requestTimeout);
+      if (response.statusCode < 200 || response.statusCode >= 300) return false;
+      final decoded = jsonDecode(response.body);
+      if (decoded is! Map<String, dynamic>) return false;
+      final tokens = AuthTokensModel.fromJson(decoded);
+      await _tokenStorage.save(
+        tokens,
+        keepSignedIn: await _tokenStorage.readKeepSignedIn(),
+      );
+      return true;
+    } catch (_) {
+      return false;
+    }
   }
 
   Map<String, dynamic> _decodeResponse(http.Response response) {

@@ -14,6 +14,47 @@ class ActiveRescueWidget extends StatelessWidget {
   Widget build(BuildContext context) {
     return Column(
       children: [
+        if (controller.openIncidents.length > 1) ...[
+          const Align(
+            alignment: Alignment.centerLeft,
+            child: Text(
+              'Your active cases',
+              style: TextStyle(
+                color: Color(0xFF96979C),
+                fontSize: 14,
+                letterSpacing: 1.1,
+              ),
+            ),
+          ),
+          const SizedBox(height: 10),
+          for (final incident in controller.openIncidents)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: SizedBox(
+                width: double.infinity,
+                child: OutlinedButton(
+                  onPressed: () => controller.selectIncident(incident.id),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: incident.id == controller.activeIncidentId
+                        ? Colors.white
+                        : const Color(0xFF34343A),
+                    backgroundColor: incident.id == controller.activeIncidentId
+                        ? const Color(0xFFFF3B38)
+                        : Colors.white,
+                    alignment: Alignment.centerLeft,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 12,
+                    ),
+                  ),
+                  child: Text(
+                    'Case ${incident.id.substring(0, incident.id.length < 8 ? incident.id.length : 8)} · ${incident.status.replaceAll('_', ' ')}',
+                  ),
+                ),
+              ),
+            ),
+          const SizedBox(height: 12),
+        ],
         RescueDispatchBanner(
           message: controller.dispatchedMessage,
           voiceConnected: controller.isVoiceConnected,

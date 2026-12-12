@@ -1,8 +1,10 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_tts/flutter_tts.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:image_picker/image_picker.dart';
 
 import '../../../core/network/api_client.dart';
 import '../../auth/screens/login.dart';
@@ -45,7 +47,11 @@ class _ProfilePageState extends State<ProfilePage> {
     final repository = ProfileRepositoryImpl(dataSource);
     final authDataSource = AuthRemoteDataSource(apiClient);
     final authRepository = AuthRepositoryImpl(authDataSource);
-    return ProfileController(repository, authRepository);
+    return ProfileController(
+      repository,
+      authRepository,
+      profileDataSource: dataSource,
+    );
   }
 
   @override
@@ -78,6 +84,8 @@ class _ProfilePageState extends State<ProfilePage> {
                     accountId: _controller.accountId,
                     serviceProvider: _controller.serviceProvider,
                     faceIdStatus: _controller.faceIdStatus,
+                    avatarUrl: _controller.profileImageUrl,
+                    onChangePhoto: _chooseProfilePhoto,
                   ),
                   const SizedBox(height: 14),
                   ProfileSectionCard(
@@ -208,6 +216,43 @@ class _ProfilePageState extends State<ProfilePage> {
         builder: (_) => ProfileSettingsPage(controller: _controller),
       ),
     );
+  }
+
+  Future<void> _chooseProfilePhoto() async {
+    final image = await ImagePicker().pickImage(
+      source: ImageSource.gallery,
+      imageQuality: 85,
+    );
+    if (image == null || !mounted) return;
+    final contentType = switch (image.name.split('.').last.toLowerCase()) {
+      'jpg' || 'jpeg' => 'image/jpeg',
+      'png' => 'image/png',
+      'webp' => 'image/webp',
+      _ => null,
+    };
+    if (contentType == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Choose a JPG, PNG, or WebP image.')),
+      );
+      return;
+    }
+    try {
+      await _controller.uploadProfileImage(
+        bytes: await File(image.path).readAsBytes(),
+        contentType: contentType,
+      );
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Profile photo uploaded.')),
+        );
+      }
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('Photo upload failed: $error')));
+      }
+    }
   }
 }
 

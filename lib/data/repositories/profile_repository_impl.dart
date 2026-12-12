@@ -26,6 +26,21 @@ class ProfileRepositoryImpl implements ProfileRepository {
   }
 
   @override
+  Future<void> updateEmergencyContacts(List<EmergencyContact> contacts) async {
+    await _remoteDataSource.updateRiderProfile({
+      'emergency_contacts': contacts
+          .map(
+            (contact) => {
+              'name': contact.name.trim(),
+              'relation': contact.relation.trim(),
+              'number': contact.phoneNumber.trim(),
+            },
+          )
+          .toList(),
+    });
+  }
+
+  @override
   Future<SosBroadcast> getSosBroadcast() async {
     return await _remoteDataSource.getSosBroadcast();
   }

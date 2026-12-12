@@ -1,5 +1,7 @@
 import 'package:flutter/foundation.dart';
 
+import '../../../data/datasources/profile_remote_data_source.dart';
+import '../../../data/models/rider_profile_model.dart';
 import '../../../data/services/google_auth_service.dart';
 import '../../../domain/entities/emergency_contact.dart';
 import '../../../domain/repositories/auth_repository.dart';
@@ -12,11 +14,13 @@ class ProfileController extends ChangeNotifier {
     this._profileRepository,
     this._authRepository, {
     GoogleAuthService? googleAuthService,
+    this.profileDataSource,
   }) : _googleAuthService = googleAuthService ?? GoogleAuthService();
 
   final ProfileRepository _profileRepository;
   final AuthRepository _authRepository;
   final GoogleAuthService _googleAuthService;
+  final ProfileRemoteDataSource? profileDataSource;
 
   AuthRepository get authRepository => _authRepository;
 
@@ -43,6 +47,9 @@ class ProfileController extends ChangeNotifier {
 
   String get email => _riderProfile?.emailAddress ?? '';
   String get phoneNumber => _riderProfile?.phoneNumber ?? '';
+  String? get avatarUrl => _riderProfile?.avatarUrl;
+  String? _avatarDownloadUrl;
+  String? get profileImageUrl => _avatarDownloadUrl;
   String get accountId =>
       _riderProfile?.fleetOperatorId ?? _riderProfile?.serviceId ?? '';
   String get serviceProvider =>
@@ -117,6 +124,17 @@ class ProfileController extends ChangeNotifier {
       _riderProfile = riderProfile;
       _sosBroadcast = sosBroadcast;
       _emergencyContacts = riderProfile?.emergencyContacts ?? [];
+      _avatarDownloadUrl = null;
+      final profileDataSource = this.profileDataSource;
+      if (riderProfile?.avatarUrl case final key?
+          when profileDataSource != null) {
+        try {
+          _avatarDownloadUrl = await profileDataSource
+              .getProfileImageDownloadUrl(key);
+        } catch (error) {
+          debugPrint('Profile image URL request failed: $error');
+        }
+      }
       notifyListeners();
     } catch (e) {
       // Handle error - for now just set empty data
@@ -130,14 +148,7 @@ class ProfileController extends ChangeNotifier {
   }
 
   Future<void> addEmergencyContact(EmergencyContact contact) async {
-    _setLoading(true);
-    try {
-      final added = await _profileRepository.addEmergencyContact(contact);
-      _emergencyContacts.add(added);
-      notifyListeners();
-    } finally {
-      _setLoading(false);
-    }
+    await _saveEmergencyContacts([..._emergencyContacts, contact]);
   }
 
   Future<void> updateEmergencyContact(
@@ -146,37 +157,112 @@ class ProfileController extends ChangeNotifier {
   ) async {
     if (index < 0 || index >= _emergencyContacts.length) return;
 
-    final existingContact = _emergencyContacts[index];
-    if (existingContact.id == null) return;
-
-    _setLoading(true);
-    try {
-      await _profileRepository.updateEmergencyContact(
-        existingContact.id!,
-        contact,
-      );
-      _emergencyContacts[index] = contact;
-      notifyListeners();
-    } finally {
-      _setLoading(false);
-    }
+    final contacts = [..._emergencyContacts];
+    contacts[index] = contact;
+    await _saveEmergencyContacts(contacts);
   }
 
   Future<void> removeEmergencyContact(int index) async {
     if (index < 0 || index >= _emergencyContacts.length) return;
 
-    final contact = _emergencyContacts[index];
-    if (contact.id == null) return;
+    final contacts = [..._emergencyContacts]..removeAt(index);
+    await _saveEmergencyContacts(contacts);
+  }
 
+  Future<void> _saveEmergencyContacts(List<EmergencyContact> contacts) async {
+    final current = _riderProfile;
+    if (current == null) throw StateError('Profile has not loaded.');
+    if (contacts.isEmpty || contacts.length > 3) {
+      throw ArgumentError(
+        'The server requires one to three emergency contacts.',
+      );
+    }
     _setLoading(true);
     try {
-      await _profileRepository.deleteEmergencyContact(contact.id!);
-      _emergencyContacts.removeAt(index);
+      await _profileRepository.updateEmergencyContacts(contacts);
+      _riderProfile = _copyProfile(current, emergencyContacts: contacts);
+      _emergencyContacts = List.of(contacts);
       notifyListeners();
     } finally {
       _setLoading(false);
     }
   }
+
+  Future<void> uploadProfileImage({
+    required List<int> bytes,
+    required String contentType,
+  }) async {
+    final source = profileDataSource;
+    final current = _riderProfile;
+    if (source == null || current == null) {
+      throw StateError('Profile image upload is unavailable.');
+    }
+    if (bytes.length < 1024 || bytes.length > 20 * 1024 * 1024) {
+      throw ArgumentError('Image must be between 1 KB and 20 MB.');
+    }
+    _setLoading(true);
+    try {
+      final result = await source.requestProfileImageUploadUrl(
+        contentType: contentType,
+        fileSize: bytes.length,
+      );
+      await source.uploadBytesToPresignedUrl(
+        uploadUrl: result['uploadUrl'] as String,
+        bytes: bytes,
+        contentType: contentType,
+      );
+      final updated = _copyProfile(
+        current,
+        avatarUrl: result['objectKey'] as String,
+      );
+      await _profileRepository.updateRiderProfile(updated);
+      _riderProfile = updated;
+      try {
+        _avatarDownloadUrl = await source.getProfileImageDownloadUrl(
+          result['objectKey'] as String,
+        );
+      } catch (error) {
+        _avatarDownloadUrl = null;
+        debugPrint('Uploaded profile image URL request failed: $error');
+      }
+      notifyListeners();
+    } finally {
+      _setLoading(false);
+    }
+  }
+
+  RiderProfileModel _copyProfile(
+    RiderProfile profile, {
+    String? avatarUrl,
+    List<EmergencyContact>? emergencyContacts,
+  }) => RiderProfileModel(
+    id: profile.id,
+    firstName: profile.firstName,
+    middleName: profile.middleName,
+    lastName: profile.lastName,
+    birthday: profile.birthday,
+    gender: profile.gender,
+    emailAddress: profile.emailAddress,
+    avatarUrl: avatarUrl ?? profile.avatarUrl,
+    phoneNumber: profile.phoneNumber,
+    address: profile.address,
+    licenseNumber: profile.licenseNumber,
+    licenseExpiry: profile.licenseExpiry,
+    operatorCode: profile.operatorCode,
+    operatorStatus: profile.operatorStatus,
+    serviceProvider: profile.serviceProvider,
+    serviceId: profile.serviceId,
+    fleetOperatorId: profile.fleetOperatorId,
+    experienceYears: profile.experienceYears,
+    motorcycleMake: profile.motorcycleMake,
+    motorcycleModel: profile.motorcycleModel,
+    motorcyclePlateNumber: profile.motorcyclePlateNumber,
+    motorcycleYear: profile.motorcycleYear,
+    motorcycleColor: profile.motorcycleColor,
+    bloodType: profile.bloodType,
+    medicalConditions: profile.medicalConditions,
+    emergencyContacts: emergencyContacts ?? profile.emergencyContacts,
+  );
 
   Future<void> updateSosBroadcast(SosBroadcast data) async {
     _setLoading(true);
