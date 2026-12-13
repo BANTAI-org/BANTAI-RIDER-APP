@@ -60,6 +60,16 @@ class CommsRemoteDataSource {
     });
   }
 
+  Future<void> recordPeerResponse({
+    required String incidentId,
+    required String status,
+  }) async {
+    await _api.post(
+      NetworkSettings.incidentPeerResponsePath(incidentId),
+      {'status': status},
+    );
+ }
+
   Future<List<RadioQueueEntry>> getIncidentRadioQueue(String channelId) async {
     final json = await _api.getList(
       NetworkSettings.commsRadioQueuePath(channelId),
@@ -83,6 +93,11 @@ class CommsRemoteDataSource {
   Future<SocialChatChannel> getSocialChatLounge() async {
     final json = await _api.get(NetworkSettings.socialChatLoungePath);
     return SocialChatChannel.fromJson(json);
+  }
+
+  Future<List<SocialChatChannel>> listSocialChatChannels() async {
+    final json = await _api.getList(NetworkSettings.socialChatChannelsPath);
+    return json.map(SocialChatChannel.fromJson).toList(growable: false);
   }
 
   Future<void> joinSocialChatChannel(String channelId) async {

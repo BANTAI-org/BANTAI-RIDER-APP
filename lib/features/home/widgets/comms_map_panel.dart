@@ -944,7 +944,9 @@ class _RiderLocationModal extends StatelessWidget {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            rider.id,
+                            rider.riderName?.isNotEmpty == true
+                                ? rider.riderName!
+                                : 'Incident',
                             style: const TextStyle(
                               fontSize: 18,
                               fontWeight: FontWeight.w700,
@@ -952,7 +954,11 @@ class _RiderLocationModal extends StatelessWidget {
                           ),
                           const SizedBox(height: 4),
                           Text(
-                            '${rider.riderName ?? "Emman"} • ${rider.platform ?? "JoyRide"} • ${rider.updatedAt}',
+                            [
+                              'Incident ${_shortIncidentId(rider.id)}',
+                              rider.platform,
+                              rider.updatedAt.isEmpty ? null : rider.updatedAt,
+                            ].whereType<String>().where((value) => value.isNotEmpty).join(' • '),
                             style: const TextStyle(
                               color: _kMuted,
                               fontSize: 11,
@@ -1036,26 +1042,21 @@ class _RiderLocationModal extends StatelessWidget {
                     _DetailRow(
                       icon: Icons.access_time,
                       label: 'Responders',
-                      value:
-                          rider.respondersInfo ??
-                          'MDRRMO Ambulance • ETA 3 min',
+                        value: rider.respondersInfo ?? 'No responder assigned',
                       isCritical: false,
                     ),
                     const SizedBox(height: 16),
                     _DetailRow(
                       icon: Icons.water_drop_outlined,
                       label: 'Rider info',
-                      value:
-                          rider.riderInfo ?? 'Plate NBH 8821 • Blood type B+',
+                        value: rider.riderInfo ?? 'Rider details unavailable',
                       isCritical: false,
                     ),
                     const SizedBox(height: 16),
                     _DetailRow(
                       icon: Icons.group_outlined,
                       label: 'Riders responding',
-                      value:
-                          rider.respondersSummary ??
-                          '4 nearby riders on the way',
+                        value: rider.respondersSummary ?? 'No riders responding yet',
                       isCritical: false,
                     ),
                   ],
@@ -1102,9 +1103,17 @@ class _RiderLocationModal extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     ElevatedButton(
-                      onPressed: () {
-                        Navigator.of(context).pop();
-                      },
+                      onPressed: controller.isLoadingLocation
+                          ? null
+                          : () async {
+                          await controller.respondToIncident(
+                            incidentId: rider.id,
+                            status: 'acknowledged',
+                          );
+                          if (!context.mounted) return;
+                          Navigator.of(context).pop();
+                          controller.selectMode(CommsMode.radioChat);
+                        },
                       style: ElevatedButton.styleFrom(
                         backgroundColor: const Color(0xFFE6001A),
                         foregroundColor: Colors.white,
@@ -1172,6 +1181,11 @@ class _RiderLocationModal extends StatelessWidget {
       ),
     );
   }
+}
+
+String _shortIncidentId(String id) {
+  if (id.length <= 16) return id;
+  return '${id.substring(0, 8)}…${id.substring(id.length - 4)}';
 }
 
 class _DetailRow extends StatelessWidget {

@@ -82,12 +82,15 @@ class NetworkSettings {
   static const String activeCommsChannelPath = '/comms/active';
   static String incidentCommsJoinPath(String incidentId) =>
       '/comms/${Uri.encodeComponent(incidentId)}/join';
+    static String incidentPeerResponsePath(String incidentId) =>
+      '/incidents/${Uri.encodeComponent(incidentId)}/peer-response';
   static String commsRadioRequestPath(String channelId) =>
       '/comms/${Uri.encodeComponent(channelId)}/radio/request';
   static String commsRadioReleasePath(String channelId) =>
       '/comms/${Uri.encodeComponent(channelId)}/radio/release';
   static const String socialVoiceJoinPath = '/social-comms/voice/join';
   static const String socialChatLoungePath = '/social-comms/chat/my-lounge';
+  static const String socialChatChannelsPath = '/social-comms/chat/channels';
   static String socialChatJoinPath(String channelId) =>
       '/social-comms/chat/${Uri.encodeComponent(channelId)}/join';
   static String socialChatMessagesPath(String channelId) =>

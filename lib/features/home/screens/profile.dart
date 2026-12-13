@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_tts/flutter_tts.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:audio_output_picker/audio_output_picker.dart';
 
 import '../../../core/network/api_client.dart';
 import '../../auth/screens/login.dart';
@@ -272,9 +273,12 @@ class _ProfileSettingsPageState extends State<ProfileSettingsPage> {
   static const _appVolumeKey = 'settings_app_volume';
 
   final FlutterTts _tts = FlutterTts();
+  final AudioOutputPicker _audioPicker = AudioOutputPicker();
   bool _ttsEnabled = true;
   String _audioInput = 'Phone microphone';
   String _audioOutput = 'Phone speaker';
+  String? _audioOutputId;
+  AudioOutputType _audioOutputType = AudioOutputType.speaker;
   double _appVolume = 1;
 
   @override
@@ -290,9 +294,25 @@ class _ProfileSettingsPageState extends State<ProfileSettingsPage> {
       _ttsEnabled = prefs.getBool(_ttsEnabledKey) ?? true;
       _audioInput = prefs.getString(_audioInputKey) ?? 'Phone microphone';
       _audioOutput = prefs.getString(_audioOutputKey) ?? 'Phone speaker';
+      _audioOutputId = prefs.getString('${_audioOutputKey}_id');
       _appVolume = prefs.getDouble(_appVolumeKey) ?? 1;
     });
     await _tts.setVolume(_appVolume);
+    await _syncCurrentAudioOutput();
+  }
+
+  Future<void> _syncCurrentAudioOutput() async {
+    try {
+      final current = await _audioPicker.getCurrentAudioOutput();
+      if (current == null || !mounted) return;
+      setState(() {
+        _audioOutputId = current.id;
+        _audioOutput = current.name;
+        _audioOutputType = current.type;
+      });
+    } catch (_) {
+      // Keep the saved label if the platform does not expose route details.
+    }
   }
 
   Future<void> _saveAudioSettings() async {
@@ -300,10 +320,18 @@ class _ProfileSettingsPageState extends State<ProfileSettingsPage> {
     await prefs.setBool(_ttsEnabledKey, _ttsEnabled);
     await prefs.setString(_audioInputKey, _audioInput);
     await prefs.setString(_audioOutputKey, _audioOutput);
+    if (_audioOutputId != null) {
+      await prefs.setString('${_audioOutputKey}_id', _audioOutputId!);
+    }
     await prefs.setDouble(_appVolumeKey, _appVolume);
   }
 
   Future<void> _chooseAudioDevice({required bool input}) async {
+    if (!input) {
+      await _chooseAudioOutput();
+      return;
+    }
+
     final options = input
         ? ['Phone microphone', 'Bluetooth headset microphone']
         : ['Phone speaker', 'Bluetooth audio device', 'Wired headphones'];
@@ -341,10 +369,83 @@ class _ProfileSettingsPageState extends State<ProfileSettingsPage> {
     await _saveAudioSettings();
   }
 
+  Future<void> _chooseAudioOutput() async {
+    try {
+      final outputs = await _audioPicker.getAvailableOutputs();
+      if (!mounted) return;
+      if (outputs.isEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('No audio outputs are available.')),
+        );
+        return;
+      }
+      final selected = await showModalBottomSheet<AudioOutputDevice>(
+        context: context,
+        builder: (sheetContext) => SafeArea(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Padding(
+                padding: EdgeInsets.all(16),
+                child: Text('Choose audio output'),
+              ),
+              ...outputs.map(
+                (device) => ListTile(
+                  leading: Icon(_iconForOutputType(device.type)),
+                  title: Text(device.name),
+                  subtitle: Text(device.type.toDisplayString()),
+                  trailing: device.isSelected || device.id == _audioOutputId
+                      ? const Icon(Icons.check)
+                      : null,
+                  onTap: () => Navigator.pop(sheetContext, device),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+      if (selected == null || !mounted) return;
+
+      final routed = await _audioPicker.selectOutput(selected);
+      if (!routed) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Could not change the audio output.')),
+        );
+        return;
+      }
+      setState(() {
+        _audioOutputId = selected.id;
+        _audioOutput = selected.name;
+        _audioOutputType = selected.type;
+      });
+      await _saveAudioSettings();
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Audio output selection failed: $error')),
+        );
+      }
+    }
+  }
+
+  IconData _iconForOutputType(AudioOutputType type) => switch (type) {
+    AudioOutputType.speaker => Icons.volume_up_outlined,
+    AudioOutputType.receiver => Icons.phone_in_talk_outlined,
+    AudioOutputType.wiredHeadphones => Icons.headphones_outlined,
+    AudioOutputType.bluetooth => Icons.bluetooth_audio,
+    AudioOutputType.usb => Icons.usb_outlined,
+    AudioOutputType.airPlay => Icons.cast,
+    AudioOutputType.hdmi => Icons.tv_outlined,
+    AudioOutputType.unknown => Icons.audio_file_outlined,
+  };
+
   Future<void> _previewTts() async {
+    if (!_ttsEnabled) return;
     await _tts.setVolume(_appVolume);
     await _tts.speak('Voice alerts are enabled.');
   }
+
+  IconData get _audioOutputIcon => _iconForOutputType(_audioOutputType);
 
   @override
   void dispose() {
@@ -373,12 +474,14 @@ class _ProfileSettingsPageState extends State<ProfileSettingsPage> {
                     subtitle: const Text('Speak app alerts aloud'),
                     value: _ttsEnabled,
                     onChanged: (enabled) async {
+                      // Stop current speech before updating state so disabling
+                      // also reliably silences an utterance already in progress.
+                      if (!enabled) await _tts.stop();
+                      if (!mounted) return;
                       setState(() => _ttsEnabled = enabled);
                       await _saveAudioSettings();
-                      if (enabled) {
+                      if (enabled && mounted) {
                         await _previewTts();
-                      } else {
-                        await _tts.stop();
                       }
                     },
                   ),
@@ -390,7 +493,7 @@ class _ProfileSettingsPageState extends State<ProfileSettingsPage> {
                     onTap: () => _chooseAudioDevice(input: true),
                   ),
                   ListTile(
-                    leading: const Icon(Icons.bluetooth_audio),
+                    leading: Icon(_audioOutputIcon),
                     title: const Text('Audio output'),
                     subtitle: Text(_audioOutput),
                     trailing: const Icon(Icons.chevron_right),

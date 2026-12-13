@@ -154,11 +154,13 @@ class SocialChatChannel {
     required this.id,
     required this.name,
     this.operatorName,
+    this.isJoined = false,
   });
 
   final String id;
   final String name;
   final String? operatorName;
+  final bool isJoined;
 
   factory SocialChatChannel.fromJson(Map<String, dynamic> json) {
     final id = json['id'];
@@ -170,6 +172,7 @@ class SocialChatChannel {
       id: id,
       name: name,
       operatorName: json['operator_name'] as String?,
+      isJoined: json['is_joined'] == true,
     );
   }
 }

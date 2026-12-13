@@ -4,8 +4,10 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 
 import 'package:flutter/material.dart';
+import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
+import 'package:http/http.dart' as http;
 import 'package:socket_io_client/socket_io_client.dart' as io;
 
 import '../../../core/constants/network_settings.dart';
@@ -161,13 +163,27 @@ class NearbyRider {
       isNeedHelp: needHelp,
       latitude: latitude,
       longitude: longitude,
-      riderName: json['rider_name']?.toString() ?? json['name']?.toString(),
-      platform: json['platform']?.toString(),
-      respondersInfo: json['responders_info']?.toString(),
-      riderInfo: json['rider_info']?.toString(),
-      respondersSummary: json['responders_summary']?.toString(),
-      helpNeededText: json['help_needed_text']?.toString(),
-      crashDetectionText: json['crash_detection_text']?.toString(),
+        riderName:
+          json['rider_name']?.toString() ??
+          json['name']?.toString() ??
+          _personName(json['driver']),
+        platform:
+          json['platform']?.toString() ??
+          _mapValue(json['driver'], ['service_provider', 'platform']),
+        respondersInfo:
+          json['responders_info']?.toString() ??
+          _responderText(json['responder']),
+        riderInfo:
+          json['rider_info']?.toString() ?? _driverInfo(json['driver']),
+        respondersSummary:
+          json['responders_summary']?.toString() ??
+          _peersSummary(json['peers']),
+        helpNeededText:
+          json['help_needed_text']?.toString() ??
+          json['helpNeededText']?.toString(),
+        crashDetectionText:
+          json['crash_detection_text']?.toString() ??
+          json['crashDetectionText']?.toString(),
     );
   }
 
@@ -229,6 +245,17 @@ class NearbyRider {
             lng = ln;
             break;
           }
+          // PostGIS GeoJSON points use [longitude, latitude].
+          final coordinates = v['coordinates'];
+          if (coordinates is List && coordinates.length >= 2) {
+            final geoLng = _number(coordinates[0]);
+            final geoLat = _number(coordinates[1]);
+            if (_validCoord(geoLat, geoLng)) {
+              lat = geoLat;
+              lng = geoLng;
+              break;
+            }
+          }
         }
       }
     }
@@ -250,10 +277,21 @@ class NearbyRider {
     final loc = json['location'];
     if (loc is String) return loc;
     if (loc is Map) {
-      return _string(loc['address'] ?? loc['label'] ?? loc['name']);
+      final label = loc['address'] ?? loc['label'] ?? loc['name'];
+      if (label != null && label.toString().trim().isNotEmpty) {
+        return label.toString();
+      }
+      final (latitude, longitude) = _coords(json);
+      if (latitude != null && longitude != null) {
+        return '${latitude.toStringAsFixed(5)}, ${longitude.toStringAsFixed(5)}';
+      }
     }
     return '';
   }
+
+  static bool isCoordinateLabel(String value) =>
+      RegExp(r'^\s*-?\d+(?:\.\d+)?\s*,\s*-?\d+(?:\.\d+)?\s*$')
+          .hasMatch(value);
 
   static DateTime? _time(Object? value) {
     if (value is num) {
@@ -272,6 +310,64 @@ class NearbyRider {
   }
 
   static String _string(Object? value) => value?.toString() ?? '';
+
+  static Map<String, dynamic>? _objectMap(Object? value) => value is Map
+      ? value.map((key, value) => MapEntry(key.toString(), value))
+      : null;
+
+  static String? _mapValue(Object? value, List<String> keys) {
+    final map = _objectMap(value);
+    for (final key in keys) {
+      final item = map?[key];
+      if (item != null && item.toString().trim().isNotEmpty) {
+        return item.toString();
+      }
+    }
+    return null;
+  }
+
+  static String? _personName(Object? value) {
+    final map = _objectMap(value);
+    if (map == null) return null;
+    final name = [map['f_name'], map['l_name']]
+        .where((part) => part != null && part.toString().trim().isNotEmpty)
+        .join(' ');
+    return name.isEmpty ? null : name;
+  }
+
+  static String? _driverInfo(Object? value) {
+    final map = _objectMap(value);
+    if (map == null) return null;
+    final parts = <String>[];
+    final plate = map['plate_number']?.toString();
+    final bloodType = map['blood_type']?.toString();
+    if (plate != null && plate.isNotEmpty) parts.add('Plate $plate');
+    if (bloodType != null && bloodType.isNotEmpty) {
+      parts.add('Blood type $bloodType');
+    }
+    return parts.isEmpty ? null : parts.join(' • ');
+  }
+
+  static String? _responderText(Object? value) {
+    final map = _objectMap(value);
+    if (map == null) return null;
+    final agency = map['agency']?.toString();
+    final unit = map['unit']?.toString();
+    final label = [agency, unit]
+        .where((part) => part != null && part.isNotEmpty)
+        .join(' • ');
+    if (label.isEmpty) return null;
+    final distance = _number(map['current_distance_meters']);
+    return distance == null
+        ? label
+        : '$label • ${distance.round()} m away';
+  }
+
+  static String? _peersSummary(Object? value) {
+    if (value is! List || value.isEmpty) return null;
+    final count = value.length;
+    return '$count rider${count == 1 ? '' : 's'} responding';
+  }
 
   static double? _number(Object? value) => value is num
       ? value.toDouble()
@@ -313,6 +409,7 @@ class CommsController extends ChangeNotifier {
   final ProfileRemoteDataSource _profileRemoteDataSource;
   final RealtimeKitVoiceService _voiceService;
   final Map<String, NearbyRider> _riders = {};
+  final Map<String, int> _geocodeGeneration = {};
   final Map<String, DateTime> _lastSeen = {};
   List<NearbyRider> _visible = const [];
 
@@ -345,6 +442,9 @@ class CommsController extends ChangeNotifier {
   List<SocialChatMessage> _socialChatMessages = const [];
   String? _socialChatError;
   bool _isSendingSocialChatMessage = false;
+  List<SocialChatChannel> _socialChatChannels = const [];
+  bool _isLoadingSocialChatChannels = false;
+  String? _socialChatChannelsError;
   List<CommsMessage> _messages = const [];
   List<RadioQueueEntry> _radioQueue = const [];
   bool _isSendingMessage = false;
@@ -370,6 +470,9 @@ class CommsController extends ChangeNotifier {
   List<SocialChatMessage> get socialChatMessages => _socialChatMessages;
   String? get socialChatError => _socialChatError;
   bool get isSendingSocialChatMessage => _isSendingSocialChatMessage;
+  List<SocialChatChannel> get socialChatChannels => _socialChatChannels;
+  bool get isLoadingSocialChatChannels => _isLoadingSocialChatChannels;
+  String? get socialChatChannelsError => _socialChatChannelsError;
   List<CommsMessage> get messages => _messages;
   List<RadioQueueEntry> get radioQueue => _radioQueue;
   bool get isSendingMessage => _isSendingMessage;
@@ -385,6 +488,12 @@ class CommsController extends ChangeNotifier {
   bool get isCommsConnected => _channelSocket?.connected ?? false;
   CommsConnectionState get connectionState => _connectionState;
   bool get isConnected => _connectionState == CommsConnectionState.connected;
+
+  /// Whether the incident-specific voice call is joined.
+  bool get canJoinIncidentVoice =>
+      _activeChannel != null &&
+      _voiceCallState == VoiceCallState.disconnected;
+  bool get isIncidentVoiceJoined => _voiceCallState == VoiceCallState.joined;
 
   /// Riders and incidents inside [kNearbyRadiusMeters], most urgent first
   /// (critical, then needs help, then the rest), nearest first within a group.
@@ -562,6 +671,44 @@ class CommsController extends ChangeNotifier {
     _notify();
   }
 
+  Future<void> loadSocialChatChannels() async {
+    _isLoadingSocialChatChannels = true;
+    _socialChatChannelsError = null;
+    _notify();
+    try {
+      final channels = await _commsRemoteDataSource.listSocialChatChannels();
+      if (_disposed) return;
+      _socialChatChannels = channels;
+      _socialChatChannelsError = null;
+    } catch (error) {
+      if (!_disposed) _socialChatChannelsError = 'Could not load channels: $error';
+    } finally {
+      if (!_disposed) {
+        _isLoadingSocialChatChannels = false;
+        _notify();
+      }
+    }
+  }
+
+  Future<void> joinSocialChatChannel(String channelId) async {
+    if (_disposed || channelId.isEmpty) return;
+    try {
+      await _commsRemoteDataSource.joinSocialChatChannel(channelId);
+      if (_disposed) return;
+      final channel = _socialChatChannels.firstWhere(
+        (c) => c.id == channelId,
+        orElse: () => SocialChatChannel(id: channelId, name: channelId),
+      );
+      _socialChatChannel = channel;
+      await _loadSocialChatMessages(channelId);
+      if (!_disposed) _connectSocialChatSocket(channelId);
+      // Refresh channel list to update join status
+      await loadSocialChatChannels();
+    } catch (error) {
+      if (!_disposed) _socialChatError = 'Could not join channel: $error';
+    }
+  }
+
   Future<void> _loadSocialChatMessages(String channelId) async {
     final messages = await _commsRemoteDataSource.getSocialChatMessages(
       channelId,
@@ -628,11 +775,12 @@ class CommsController extends ChangeNotifier {
     socket?.dispose();
   }
 
-  Future<void> sendSocialChatMessage(String text) async {
-    final channelId = _socialChatChannel?.id;
+  Future<void> sendSocialChatMessage({
+    required String channelId,
+    required String text,
+  }) async {
     final content = text.trim();
     if (_disposed ||
-        channelId == null ||
         content.isEmpty ||
         _isSendingSocialChatMessage) {
       return;
@@ -645,7 +793,7 @@ class CommsController extends ChangeNotifier {
         channelId,
         content,
       );
-      if (_disposed || _socialChatChannel?.id != channelId) return;
+      if (_disposed) return;
       if (!_socialChatMessages.any((item) => item.id == message.id)) {
         _socialChatMessages = [..._socialChatMessages, message]
           ..sort((a, b) => a.createdAt.compareTo(b.createdAt));
@@ -669,6 +817,84 @@ class CommsController extends ChangeNotifier {
     }
     _commsError = null;
     _notify();
+  }
+
+  /// Record that this rider is responding to an incident, then join its
+  /// tactical comms channel (chat + voice).
+  Future<void> respondToIncident({
+    required String incidentId,
+    required String status,
+  }) async {
+    if (_disposed || incidentId.isEmpty) return;
+    _commsError = null;
+    _notify();
+    try {
+      await _commsRemoteDataSource.recordPeerResponse(
+        incidentId: incidentId,
+        status: status,
+      );
+      if (_disposed) return;
+      await selectRescueChannel(incidentId);
+    } catch (error) {
+      if (_disposed) return;
+      _commsError = 'Could not respond to incident: $error';
+      _notify();
+    }
+  }
+
+  /// Join the incident-specific voice call using RealtimeKit credentials.
+  Future<void> joinIncidentVoice() async {
+    final channel = _activeChannel;
+    if (_disposed ||
+        channel == null ||
+        _voiceCallState != VoiceCallState.disconnected) {
+      return;
+    }
+
+    final operation = ++_voiceOperation;
+    _voiceCallState = VoiceCallState.joining;
+    _voiceError = null;
+    _notify();
+
+    try {
+      await _voiceService.requestMicrophonePermission();
+      if (_disposed || operation != _voiceOperation) return;
+      final profile = await _profileRemoteDataSource.getRiderProfile();
+      if (_disposed || operation != _voiceOperation) return;
+      final displayName =
+          [profile.firstName, profile.middleName, profile.lastName]
+              .whereType<String>()
+              .map((name) => name.trim())
+              .where((name) => name.isNotEmpty)
+              .join(' ');
+      if (displayName.isEmpty) {
+        throw StateError(
+          'Add your name to your rider profile before joining voice.',
+        );
+      }
+
+      final credentials = await _commsRemoteDataSource.joinIncidentVoice(
+        incidentId: channel.incidentId,
+        displayName: displayName,
+      );
+      if (_disposed || operation != _voiceOperation) return;
+
+      await _voiceService.joinIncident(authToken: credentials.authToken);
+      if (_disposed || operation != _voiceOperation) {
+        await _voiceService.leave();
+        return;
+      }
+
+      _voiceCallState = VoiceCallState.joined;
+      _isVoiceMuted = false;
+      _voiceError = null;
+    } catch (error) {
+      if (_disposed || operation != _voiceOperation) return;
+      _voiceCallState = VoiceCallState.disconnected;
+      _voiceError = 'Could not join incident voice: $error';
+    } finally {
+      if (!_disposed && operation == _voiceOperation) _notify();
+    }
   }
 
   Future<void> _refreshActiveChannel({bool waitForCreation = false}) async {
@@ -1212,12 +1438,18 @@ class CommsController extends ChangeNotifier {
         throw const FormatException('A dispatch update has no incident ID.');
       }
       _upsert({
+        ...payload,
         'id': incidentId,
-        'status': 'NEEDS_HELP',
-        'needs_help': true,
-        'distance_meters': payload['distanceMeters'],
-        'location_label': payload['message']?.toString() ?? 'Emergency nearby',
-        'updated_at': DateTime.now().toIso8601String(),
+        'status': payload['status'] ?? 'NEEDS_HELP',
+        'needs_help': payload['needs_help'] ?? true,
+        if (payload['distance_meters'] == null &&
+            payload['distanceMeters'] != null)
+          'distance_meters': payload['distanceMeters'],
+        if (payload['location_label'] == null && payload['location'] == null)
+          'location_label': payload['message']?.toString() ?? '',
+        'updated_at': payload['updatedAt'] ??
+            payload['updated_at'] ??
+            DateTime.now().toIso8601String(),
       });
       _notify();
       return;
@@ -1312,6 +1544,7 @@ class CommsController extends ChangeNotifier {
     final existing = _riders[incoming.id];
     if (existing == null) {
       _riders[incoming.id] = incoming;
+      _resolveIncidentAddress(incoming);
       return;
     }
 
@@ -1335,6 +1568,69 @@ class CommsController extends ChangeNotifier {
       helpNeededText: incoming.helpNeededText,
       crashDetectionText: incoming.crashDetectionText,
     );
+    _resolveIncidentAddress(_riders[incoming.id]!);
+  }
+
+  void _resolveIncidentAddress(NearbyRider rider) {
+    if ((rider.location.isNotEmpty &&
+            !NearbyRider.isCoordinateLabel(rider.location)) ||
+        rider.latitude == null ||
+        rider.longitude == null) {
+      return;
+    }
+    final apiKey = dotenv.env['GOOGLE_MAPS_API_KEY']?.trim();
+    if (apiKey == null || apiKey.isEmpty || apiKey == 'your_google_maps_api_key') {
+      return;
+    }
+    final generation = (_geocodeGeneration[rider.id] ?? 0) + 1;
+    _geocodeGeneration[rider.id] = generation;
+    unawaited(_reverseGeocode(rider, apiKey, generation));
+  }
+
+  Future<void> _reverseGeocode(
+    NearbyRider rider,
+    String apiKey,
+    int generation,
+  ) async {
+    final uri = Uri.https('maps.googleapis.com', '/maps/api/geocode/json', {
+      'latlng': '${rider.latitude},${rider.longitude}',
+      'key': apiKey,
+    });
+    try {
+      final response = await http.get(uri).timeout(const Duration(seconds: 8));
+      if (response.statusCode != 200) {
+        if (kDebugMode) {
+          debugPrint('Reverse geocoding HTTP status: ${response.statusCode}');
+        }
+        return;
+      }
+      if (_disposed || _geocodeGeneration[rider.id] != generation) return;
+      final result = _asMap(jsonDecode(response.body));
+      if (result == null || result['status'] != 'OK') {
+        if (kDebugMode) {
+          debugPrint(
+            'Reverse geocoding status: ${result?['status']}; '
+            '${result?['error_message'] ?? ''}',
+          );
+        }
+        return;
+      }
+      final results = result['results'];
+      if (results is! List || results.isEmpty) return;
+      final first = _asMap(results.first);
+      final address = first?['formatted_address']?.toString();
+      if (address == null || address.isEmpty) return;
+      final current = _riders[rider.id];
+      if (current == null ||
+          (current.location.isNotEmpty &&
+              !NearbyRider.isCoordinateLabel(current.location))) {
+        return;
+      }
+      _riders[rider.id] = current.copyWith(location: address);
+      _notify();
+    } catch (error) {
+      if (kDebugMode) debugPrint('Reverse geocoding failed: $error');
+    }
   }
 
   void _pruneStale() {

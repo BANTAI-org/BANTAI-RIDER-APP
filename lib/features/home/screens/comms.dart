@@ -11,7 +11,6 @@ import '../widgets/comms_chat_panel.dart';
 import '../widgets/comms_header.dart';
 import '../widgets/comms_map_panel.dart';
 import '../widgets/comms_mode_switcher.dart';
-import '../widgets/social_voice_panel.dart';
 import '../widgets/social_chat_panel.dart';
 
 class CommsPage extends StatefulWidget {
@@ -75,8 +74,11 @@ class _CommsPageState extends State<CommsPage> {
               ),
               const SizedBox(height: 10),
               if (_controller.mode == CommsMode.radioChat) ...[
-                SocialVoicePanel(controller: _controller),
                 const SizedBox(height: 10),
+                if (_controller.isIncidentVoiceJoined)
+                  _IncidentVoiceJoinedBanner(controller: _controller)
+                else if (_controller.canJoinIncidentVoice)
+                  _IncidentVoiceJoinButton(controller: _controller),
               ],
               Expanded(
                 child: AnimatedSwitcher(
@@ -100,6 +102,75 @@ class _CommsPageState extends State<CommsPage> {
             ],
           ),
         ),
+      ),
+    );
+  }
+}
+
+class _IncidentVoiceJoinButton extends StatelessWidget {
+  const _IncidentVoiceJoinButton({required this.controller});
+
+  final CommsController controller;
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      height: 48,
+      child: FilledButton.icon(
+        onPressed: controller.isVoiceActionInProgress ||
+                !controller.canJoinIncidentVoice
+            ? null
+            : () => controller.joinIncidentVoice(),
+        icon: const Icon(Icons.mic, size: 20),
+        label: const Text('Join incident voice'),
+      ),
+    );
+  }
+}
+
+class _IncidentVoiceJoinedBanner extends StatelessWidget {
+  const _IncidentVoiceJoinedBanner({required this.controller});
+
+  final CommsController controller;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+      decoration: BoxDecoration(
+        color: Colors.green.withValues(alpha: 0.1),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: Colors.green.withValues(alpha: 0.3)),
+      ),
+      child: Row(
+        children: [
+          const Icon(Icons.mic, color: Colors.green, size: 20),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Text(
+                  'Incident voice joined',
+                  style: TextStyle(fontWeight: FontWeight.w600),
+                ),
+                if (controller.voiceError != null)
+                  Text(
+                    controller.voiceError!,
+                    style: const TextStyle(color: Colors.red, fontSize: 12),
+                  ),
+              ],
+            ),
+          ),
+          IconButton(
+            icon: const Icon(Icons.call_end, color: Colors.red),
+            onPressed: controller.isVoiceActionInProgress
+                ? null
+                : () => controller.leaveVoiceCall(),
+            tooltip: 'Leave incident voice',
+          ),
+        ],
       ),
     );
   }
