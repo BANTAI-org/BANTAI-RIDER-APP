@@ -163,25 +163,24 @@ class NearbyRider {
       isNeedHelp: needHelp,
       latitude: latitude,
       longitude: longitude,
-        riderName:
+      riderName:
           json['rider_name']?.toString() ??
           json['name']?.toString() ??
           _personName(json['driver']),
-        platform:
+      platform:
           json['platform']?.toString() ??
           _mapValue(json['driver'], ['service_provider', 'platform']),
-        respondersInfo:
+      respondersInfo:
           json['responders_info']?.toString() ??
           _responderText(json['responder']),
-        riderInfo:
-          json['rider_info']?.toString() ?? _driverInfo(json['driver']),
-        respondersSummary:
+      riderInfo: json['rider_info']?.toString() ?? _driverInfo(json['driver']),
+      respondersSummary:
           json['responders_summary']?.toString() ??
           _peersSummary(json['peers']),
-        helpNeededText:
+      helpNeededText:
           json['help_needed_text']?.toString() ??
           json['helpNeededText']?.toString(),
-        crashDetectionText:
+      crashDetectionText:
           json['crash_detection_text']?.toString() ??
           json['crashDetectionText']?.toString(),
     );
@@ -290,8 +289,7 @@ class NearbyRider {
   }
 
   static bool isCoordinateLabel(String value) =>
-      RegExp(r'^\s*-?\d+(?:\.\d+)?\s*,\s*-?\d+(?:\.\d+)?\s*$')
-          .hasMatch(value);
+      RegExp(r'^\s*-?\d+(?:\.\d+)?\s*,\s*-?\d+(?:\.\d+)?\s*$').hasMatch(value);
 
   static DateTime? _time(Object? value) {
     if (value is num) {
@@ -353,14 +351,13 @@ class NearbyRider {
     if (map == null) return null;
     final agency = map['agency']?.toString();
     final unit = map['unit']?.toString();
-    final label = [agency, unit]
-        .where((part) => part != null && part.isNotEmpty)
-        .join(' • ');
+    final label = [
+      agency,
+      unit,
+    ].where((part) => part != null && part.isNotEmpty).join(' • ');
     if (label.isEmpty) return null;
     final distance = _number(map['current_distance_meters']);
-    return distance == null
-        ? label
-        : '$label • ${distance.round()} m away';
+    return distance == null ? label : '$label • ${distance.round()} m away';
   }
 
   static String? _peersSummary(Object? value) {
@@ -485,8 +482,7 @@ class CommsController extends ChangeNotifier {
 
   /// Whether the incident-specific voice call is joined.
   bool get canJoinIncidentVoice =>
-      _activeChannel != null &&
-      _voiceCallState == VoiceCallState.disconnected;
+      _activeChannel != null && _voiceCallState == VoiceCallState.disconnected;
   bool get isIncidentVoiceJoined => _voiceCallState == VoiceCallState.joined;
 
   /// Riders and incidents inside [kNearbyRadiusMeters], most urgent first
@@ -664,8 +660,6 @@ class CommsController extends ChangeNotifier {
     _notify();
   }
 
-
-
   Future<void> _loadSocialChatMessages(String channelId) async {
     final messages = await _commsRemoteDataSource.getSocialChatMessages(
       channelId,
@@ -737,9 +731,7 @@ class CommsController extends ChangeNotifier {
     required String text,
   }) async {
     final content = text.trim();
-    if (_disposed ||
-        content.isEmpty ||
-        _isSendingSocialChatMessage) {
+    if (_disposed || content.isEmpty || _isSendingSocialChatMessage) {
       return;
     }
     _isSendingSocialChatMessage = true;
@@ -836,7 +828,10 @@ class CommsController extends ChangeNotifier {
       );
       if (_disposed || operation != _voiceOperation) return;
 
-      await _voiceService.joinIncident(authToken: credentials.authToken);
+      await _voiceService.joinIncident(
+        meetingId: credentials.meetingId,
+        authToken: credentials.authToken,
+      );
       if (_disposed || operation != _voiceOperation) {
         await _voiceService.leave();
         return;
@@ -1106,7 +1101,10 @@ class CommsController extends ChangeNotifier {
       );
       if (_disposed || operation != _voiceOperation) return;
 
-      await _voiceService.join(authToken: credentials.authToken);
+      await _voiceService.join(
+        meetingId: credentials.meetingId,
+        authToken: credentials.authToken,
+      );
       if (_disposed || operation != _voiceOperation) {
         await _voiceService.leave();
         return;
@@ -1404,7 +1402,8 @@ class CommsController extends ChangeNotifier {
           'distance_meters': payload['distanceMeters'],
         if (payload['location_label'] == null && payload['location'] == null)
           'location_label': payload['message']?.toString() ?? '',
-        'updated_at': payload['updatedAt'] ??
+        'updated_at':
+            payload['updatedAt'] ??
             payload['updated_at'] ??
             DateTime.now().toIso8601String(),
       });
@@ -1536,7 +1535,9 @@ class CommsController extends ChangeNotifier {
       return;
     }
     final apiKey = dotenv.env['GOOGLE_MAPS_API_KEY']?.trim();
-    if (apiKey == null || apiKey.isEmpty || apiKey == 'your_google_maps_api_key') {
+    if (apiKey == null ||
+        apiKey.isEmpty ||
+        apiKey == 'your_google_maps_api_key') {
       return;
     }
     final generation = (_geocodeGeneration[rider.id] ?? 0) + 1;

@@ -28,8 +28,9 @@ class _CommsChatPanelState extends State<CommsChatPanel> {
     setState(() => _hasDraft = false);
   }
 
-  String _senderLabel(String? senderId) {
+  String _senderLabel(String? senderId, String? senderName) {
     if (senderId == null) return 'System';
+    if (senderName != null && senderName.isNotEmpty) return senderName;
     final visibleId = senderId.substring(
       0,
       senderId.length < 8 ? senderId.length : 8,
@@ -110,8 +111,76 @@ class _CommsChatPanelState extends State<CommsChatPanel> {
                       children: [
                         for (final entry in controller.radioQueue)
                           Padding(
-                            padding: const EdgeInsets.symmetric(vertical: 4),
-                            child: Text('${entry.userName} · ${entry.status}'),
+                            padding: const EdgeInsets.symmetric(vertical: 6),
+                            child: Row(
+                              children: [
+                                CircleAvatar(
+                                  radius: 14,
+                                  backgroundColor:
+                                      entry.status.toLowerCase() == 'speaking'
+                                      ? const Color(0xFF4CAF50)
+                                      : const Color(0xFFE0E0E0),
+                                  child: Icon(
+                                    entry.status.toLowerCase() == 'speaking'
+                                        ? Icons.mic
+                                        : Icons.mic_none,
+                                    size: 16,
+                                    color:
+                                        entry.status.toLowerCase() == 'speaking'
+                                        ? Colors.white
+                                        : const Color(0xFF757575),
+                                  ),
+                                ),
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        entry.userName,
+                                        style: const TextStyle(
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                      ),
+                                      if (entry.responderAgency != null)
+                                        Text(
+                                          entry.responderAgency!,
+                                          style: const TextStyle(
+                                            color: Color(0xFF757575),
+                                            fontSize: 11,
+                                          ),
+                                        ),
+                                    ],
+                                  ),
+                                ),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 8,
+                                    vertical: 4,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color:
+                                        entry.status.toLowerCase() == 'speaking'
+                                        ? const Color(0xFF4CAF50)
+                                        : const Color(0xFFF5F5F5),
+                                    borderRadius: BorderRadius.circular(12),
+                                  ),
+                                  child: Text(
+                                    entry.status,
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w500,
+                                      color:
+                                          entry.status.toLowerCase() ==
+                                              'speaking'
+                                          ? Colors.white
+                                          : const Color(0xFF757575),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
                           ),
                       ],
                     ),
@@ -140,12 +209,31 @@ class _CommsChatPanelState extends State<CommsChatPanel> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(
-                        _senderLabel(message.senderId),
-                        style: const TextStyle(
-                          color: Color(0xFF858894),
-                          fontSize: 11,
-                        ),
+                      Row(
+                        children: [
+                          if (message.senderAvatarUrl != null)
+                            Padding(
+                              padding: const EdgeInsets.only(right: 8),
+                              child: CircleAvatar(
+                                radius: 12,
+                                backgroundImage: NetworkImage(
+                                  message.senderAvatarUrl!,
+                                ),
+                              ),
+                            ),
+                          Expanded(
+                            child: Text(
+                              _senderLabel(
+                                message.senderId,
+                                message.senderName,
+                              ),
+                              style: const TextStyle(
+                                color: Color(0xFF858894),
+                                fontSize: 11,
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
                       const SizedBox(height: 4),
                       Text(message.content),

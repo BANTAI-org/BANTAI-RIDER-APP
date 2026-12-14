@@ -26,13 +26,19 @@ void main() {
 
       final service = RealtimeKitVoiceService(channel: channel);
       await service.requestMicrophonePermission();
-      await service.join(authToken: 'participant-token');
+      await service.join(
+        meetingId: 'test-meeting-id',
+        authToken: 'participant-token',
+      );
 
       expect(calls.map((call) => call.method), [
         'requestMicrophonePermission',
         'join',
       ]);
-      expect(calls.last.arguments, {'authToken': 'participant-token'});
+      expect(calls.last.arguments, {
+        'meetingId': 'test-meeting-id',
+        'authToken': 'participant-token',
+      });
     },
   );
 

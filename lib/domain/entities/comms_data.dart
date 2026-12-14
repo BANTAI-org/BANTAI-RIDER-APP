@@ -62,25 +62,98 @@ class SocialVoiceRoomCredentials {
   }
 }
 
+class ParticipantProfile {
+  const ParticipantProfile({
+    required this.id,
+    required this.name,
+    required this.role,
+    required this.joinedAt,
+    this.avatarUrl,
+    this.serviceProvider,
+    this.serviceId,
+    this.rank,
+    this.agency,
+    this.commandCenterId,
+    this.commandCenterName,
+  });
+
+  final String id;
+  final String name;
+  final String role;
+  final DateTime joinedAt;
+  final String? avatarUrl;
+  final String? serviceProvider;
+  final String? serviceId;
+  final String? rank;
+  final String? agency;
+  final String? commandCenterId;
+  final String? commandCenterName;
+
+  factory ParticipantProfile.fromJson(Map<String, dynamic> json) {
+    final id = json['id'];
+    final name = json['name'];
+    final role = json['role'];
+    final joinedAt = json['joined_at'];
+    if (id is! String ||
+        name is! String ||
+        role is! String ||
+        joinedAt is! String) {
+      throw const FormatException('Invalid participant profile payload.');
+    }
+    final parsedJoinedAt = DateTime.tryParse(joinedAt);
+    if (parsedJoinedAt == null) {
+      throw const FormatException('Invalid joined_at timestamp.');
+    }
+    return ParticipantProfile(
+      id: id,
+      name: name,
+      role: role,
+      joinedAt: parsedJoinedAt,
+      avatarUrl: json['avatar_url'] as String?,
+      serviceProvider: json['service_provider'] as String?,
+      serviceId: json['service_id'] as String?,
+      rank: json['rank'] as String?,
+      agency: json['agency'] as String?,
+      commandCenterId: json['command_center_id'] as String?,
+      commandCenterName: json['command_center_name'] as String?,
+    );
+  }
+}
+
 class IncidentVoiceCredentials {
   const IncidentVoiceCredentials({
     required this.channelId,
+    required this.meetingId,
     required this.authToken,
+    this.profile,
   });
 
   final String channelId;
+  final String meetingId;
   final String authToken;
+  final ParticipantProfile? profile;
 
   factory IncidentVoiceCredentials.fromJson(Map<String, dynamic> json) {
     final channelId = json['channelId'];
+    final meetingId = json['meetingId'];
     final authToken = json['authToken'];
     if (channelId is! String ||
         channelId.isEmpty ||
+        meetingId is! String ||
+        meetingId.isEmpty ||
         authToken is! String ||
         authToken.isEmpty) {
       throw const FormatException('Invalid incident voice credentials.');
     }
-    return IncidentVoiceCredentials(channelId: channelId, authToken: authToken);
+    final profileJson = json['profile'];
+    return IncidentVoiceCredentials(
+      channelId: channelId,
+      meetingId: meetingId,
+      authToken: authToken,
+      profile: profileJson is Map<String, dynamic>
+          ? ParticipantProfile.fromJson(profileJson)
+          : null,
+    );
   }
 }
 
@@ -110,6 +183,8 @@ class CommsMessage {
     required this.type,
     required this.content,
     required this.createdAt,
+    this.senderName,
+    this.senderAvatarUrl,
   });
 
   final String id;
@@ -118,6 +193,8 @@ class CommsMessage {
   final String type;
   final String content;
   final DateTime createdAt;
+  final String? senderName;
+  final String? senderAvatarUrl;
 
   factory CommsMessage.fromJson(Map<String, dynamic> json) {
     final id = json['id'];
@@ -145,6 +222,8 @@ class CommsMessage {
       type: type,
       content: content,
       createdAt: parsedCreatedAt,
+      senderName: json['sender_name'] as String?,
+      senderAvatarUrl: json['sender_avatar_url'] as String?,
     );
   }
 }
@@ -233,6 +312,7 @@ class RadioQueueEntry {
     required this.userName,
     required this.status,
     required this.requestedAt,
+    this.responderAgency,
   });
 
   final String queueId;
@@ -240,6 +320,7 @@ class RadioQueueEntry {
   final String userName;
   final String status;
   final DateTime? requestedAt;
+  final String? responderAgency;
 
   factory RadioQueueEntry.fromJson(Map<String, dynamic> json) {
     final queueId = json['queue_id'];
@@ -266,6 +347,7 @@ class RadioQueueEntry {
       userName: userName,
       status: status,
       requestedAt: parsedRequestedAt,
+      responderAgency: json['responder_agency'] as String?,
     );
   }
 }

@@ -15,8 +15,12 @@ class RealtimeKitVoiceService {
     }
   }
 
-  Future<void> join({required String authToken}) async {
+  Future<void> join({
+    required String meetingId,
+    required String authToken,
+  }) async {
     final response = await _channel.invokeMapMethod<String, dynamic>('join', {
+      'meetingId': meetingId,
       'authToken': authToken,
     });
     if (response?['joined'] != true) {
@@ -24,8 +28,10 @@ class RealtimeKitVoiceService {
     }
   }
 
-  Future<void> joinIncident({required String authToken}) =>
-      join(authToken: authToken);
+  Future<void> joinIncident({
+    required String meetingId,
+    required String authToken,
+  }) => join(meetingId: meetingId, authToken: authToken);
 
   Future<bool> setMuted(bool muted) async {
     final response = await _channel.invokeMapMethod<String, dynamic>(

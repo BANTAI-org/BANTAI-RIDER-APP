@@ -233,6 +233,7 @@ class _PiOfflinePlaceholder extends StatelessWidget {
         padding: const EdgeInsets.all(24),
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
+          mainAxisSize: MainAxisSize.min,
           children: [
             const Icon(
               Icons.videocam_off_outlined,
@@ -240,12 +241,14 @@ class _PiOfflinePlaceholder extends StatelessWidget {
               size: 36,
             ),
             const SizedBox(height: 10),
-            Text(
-              isChecking
-                  ? 'Searching local network for BANTAI Pi...'
-                  : 'Pi not found. Connect your phone to the BANTAI Pi hotspot, then check again. Automatic retry every $intervalSeconds seconds.',
-              textAlign: TextAlign.center,
-              style: const TextStyle(color: Color(0xFFD5D5D8), fontSize: 13),
+            Flexible(
+              child: Text(
+                isChecking
+                    ? 'Searching local network for BANTAI Pi...'
+                    : 'Pi not found. Connect your phone to the BANTAI Pi hotspot, then check again. Automatic retry every $intervalSeconds seconds.',
+                textAlign: TextAlign.center,
+                style: const TextStyle(color: Color(0xFFD5D5D8), fontSize: 13),
+              ),
             ),
             const SizedBox(height: 12),
             OutlinedButton(

@@ -10,11 +10,13 @@ import '../../../data/repositories/sos_repository_impl.dart';
 import '../controllers/rescue_controller.dart';
 import '../widgets/active_rescue_widget.dart';
 import '../widgets/rescue_safe_widget.dart';
+import 'comms.dart';
 
 class RescuePage extends StatefulWidget {
-  const RescuePage({super.key, this.controller});
+  const RescuePage({super.key, this.controller, this.onNavigateToComms});
 
   final RescueController? controller;
+  final VoidCallback? onNavigateToComms;
 
   @override
   State<RescuePage> createState() => _RescuePageState();
@@ -23,6 +25,7 @@ class RescuePage extends StatefulWidget {
 class _RescuePageState extends State<RescuePage> {
   late final RescueController _controller;
   late final bool _ownsController;
+  bool _hasNavigatedToComms = false;
 
   @override
   void initState() {
@@ -30,6 +33,7 @@ class _RescuePageState extends State<RescuePage> {
     _controller = widget.controller ?? _createRescueController();
     _ownsController = widget.controller == null;
     _controller.addListener(_refresh);
+    _controller.addListener(_handleRescueActiveChanged);
     unawaited(_controller.initialize());
   }
 
@@ -52,6 +56,16 @@ class _RescuePageState extends State<RescuePage> {
   }
 
   void _refresh() => setState(() {});
+
+  void _handleRescueActiveChanged() {
+    if (_controller.isRescueActive && !_hasNavigatedToComms) {
+      _hasNavigatedToComms = true;
+
+      if (mounted) {
+        widget.onNavigateToComms?.call();
+      }
+    }
+  }
 
   @override
   Widget build(BuildContext context) {

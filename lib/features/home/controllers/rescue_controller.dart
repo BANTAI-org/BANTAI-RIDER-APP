@@ -4,7 +4,9 @@ import 'dart:developer' as developer;
 import 'package:flutter/foundation.dart';
 import 'package:flutter_tts/flutter_tts.dart';
 import 'package:geolocator/geolocator.dart';
+import 'package:socket_io_client/socket_io_client.dart' as io;
 
+import '../../../core/constants/network_settings.dart';
 import '../../../core/storage/auth_token_storage.dart';
 import '../../../data/datasources/comms_remote_data_source.dart';
 import '../../../data/services/realtimekit_voice_service.dart';
@@ -38,6 +40,10 @@ class RescueController extends ChangeNotifier {
   final CommsRemoteDataSource? _commsDataSource;
   final RealtimeKitVoiceService _voiceService;
   final FlutterTts _tts;
+
+  io.Socket? _commsSocket;
+  String? _commsChannelId;
+  int _commsSocketGeneration = 0;
 
   bool _isLoading = false;
   bool _isRescueActive = false;
@@ -83,6 +89,7 @@ class RescueController extends ChangeNotifier {
       : 'Spoken updates use phone audio. Connect responder voice for two-way communication.';
   bool get isVoiceJoining => _isVoiceJoining;
   bool get isVoiceConnected => _voiceChannelId != null;
+  bool get isCommsConnected => _commsSocket?.connected ?? false;
   bool get isMicMuted => _isMicMuted;
   bool get isMicActionInProgress => _isMicActionInProgress;
   bool get isMicQueued => _isMicQueued;
@@ -381,13 +388,18 @@ class RescueController extends ChangeNotifier {
         displayName: displayName,
       );
       await _voiceService.requestMicrophonePermission();
-      await _voiceService.joinIncident(authToken: credentials.authToken);
+      await _voiceService.joinIncident(
+        meetingId: credentials.meetingId,
+        authToken: credentials.authToken,
+      );
       if (_isDisposed || incidentId != _activeIncidentId) {
         await _voiceService.leave();
         return;
       }
       _voiceChannelId = credentials.channelId;
       _isMicMuted = true;
+      _commsChannelId = credentials.channelId;
+      unawaited(_connectCommsSocket(credentials.channelId));
       _addAnnouncement('Incident voice channel connected. Microphone muted.');
     } catch (error, stackTrace) {
       developer.log(
@@ -481,6 +493,7 @@ class RescueController extends ChangeNotifier {
     final channelId = _voiceChannelId;
     final commsDataSource = _commsDataSource;
     if (!isVoiceConnected) return;
+    unawaited(_disconnectCommsSocket());
     try {
       if (!_isMicMuted &&
           channelId != null &&
@@ -630,6 +643,117 @@ class RescueController extends ChangeNotifier {
     if (!_isDisposed) notifyListeners();
   }
 
+  Future<void> _connectCommsSocket(String channelId) async {
+    if (_isDisposed) return;
+    if (_commsChannelId == channelId && _commsSocket?.connected == true) {
+      return;
+    }
+
+    final token = await _tokenStorage.readAccessToken();
+    if (_isDisposed || token == null || token.isEmpty) {
+      return;
+    }
+
+    await _disconnectCommsSocket();
+    if (_isDisposed) return;
+
+    final generation = ++_commsSocketGeneration;
+    final socket = io.io(
+      NetworkSettings.commsSocketUrl,
+      io.OptionBuilder()
+          .setTransports(['websocket'])
+          .enableForceNew()
+          .disableAutoConnect()
+          .setAuth({'token': token})
+          .setQuery({'channelId': channelId})
+          .build(),
+    );
+    _commsSocket = socket;
+    _commsChannelId = channelId;
+
+    socket.on('connect', (_) {
+      if (_isDisposed || generation != _commsSocketGeneration) return;
+      _voiceError = null;
+      _addAnnouncement('Connected to incident radio channel.');
+      _notifyIfAlive();
+    });
+    socket.on('connect_error', (error) {
+      if (_isDisposed || generation != _commsSocketGeneration) return;
+      developer.log(
+        'Comms socket connect error: $error',
+        name: 'RescueController',
+      );
+      _voiceError = 'Could not connect to responder radio.';
+      _notifyIfAlive();
+    });
+    socket.on('disconnect', (reason) {
+      if (_isDisposed || generation != _commsSocketGeneration) return;
+      _notifyIfAlive();
+    });
+    socket.on('comms.queue_updated', (data) {
+      if (_isDisposed || generation != _commsSocketGeneration) return;
+      _handleRadioQueueUpdate(data);
+    });
+    socket.on('comms.channel_closed', (data) {
+      if (_isDisposed || generation != _commsSocketGeneration) return;
+      _handleChannelClosed(data);
+    });
+    socket.connect();
+  }
+
+  void _handleRadioQueueUpdate(dynamic data) {
+    if (data is! List) return;
+    final riderId = _riderId;
+    if (riderId == null) return;
+
+    for (final entry in data) {
+      if (entry is! Map<String, dynamic>) continue;
+      final userId = entry['userId'];
+      final status = entry['status'];
+      final queueId = entry['queueId'];
+
+      if (userId == riderId) {
+        if (status == 'speaking' && _micQueueId == null) {
+          _micQueueId = queueId?.toString();
+          _isMicQueued = false;
+        } else if (status == 'queued' && _micQueueId == null) {
+          _micQueueId = queueId?.toString();
+          _isMicQueued = true;
+          _addAnnouncement('Microphone request is in queue.');
+        }
+        notifyListeners();
+        return;
+      }
+    }
+    // If rider not in queue, clear queue state
+    if (_micQueueId != null && _isMicQueued) {
+      _micQueueId = null;
+      _isMicQueued = false;
+      _addAnnouncement('Microphone request was cleared from the queue.');
+      notifyListeners();
+    }
+  }
+
+  void _handleChannelClosed(dynamic data) {
+    final reason = data is Map<String, dynamic> ? data['reason'] : null;
+    _addAnnouncement(
+      reason == 'incident_resolved'
+          ? 'Incident resolved. Voice channel closed.'
+          : reason == 'incident_cancelled'
+          ? 'Incident cancelled. Voice channel closed.'
+          : 'Voice channel closed.',
+    );
+    unawaited(disconnectIncidentVoice());
+  }
+
+  Future<void> _disconnectCommsSocket() async {
+    final socket = _commsSocket;
+    _commsSocket = null;
+    _commsChannelId = null;
+    _commsSocketGeneration++;
+    socket?.dispose();
+  }
+
   void _setLoading(bool value) {
     _isLoading = value;
     notifyListeners();
@@ -651,6 +775,7 @@ class RescueController extends ChangeNotifier {
   @override
   void dispose() {
     _isDisposed = true;
+    unawaited(_disconnectCommsSocket());
     for (final subscription in _incidentSubscriptions) {
       subscription.cancel();
     }
