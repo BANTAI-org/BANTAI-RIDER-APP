@@ -442,9 +442,6 @@ class CommsController extends ChangeNotifier {
   List<SocialChatMessage> _socialChatMessages = const [];
   String? _socialChatError;
   bool _isSendingSocialChatMessage = false;
-  List<SocialChatChannel> _socialChatChannels = const [];
-  bool _isLoadingSocialChatChannels = false;
-  String? _socialChatChannelsError;
   List<CommsMessage> _messages = const [];
   List<RadioQueueEntry> _radioQueue = const [];
   bool _isSendingMessage = false;
@@ -470,9 +467,6 @@ class CommsController extends ChangeNotifier {
   List<SocialChatMessage> get socialChatMessages => _socialChatMessages;
   String? get socialChatError => _socialChatError;
   bool get isSendingSocialChatMessage => _isSendingSocialChatMessage;
-  List<SocialChatChannel> get socialChatChannels => _socialChatChannels;
-  bool get isLoadingSocialChatChannels => _isLoadingSocialChatChannels;
-  String? get socialChatChannelsError => _socialChatChannelsError;
   List<CommsMessage> get messages => _messages;
   List<RadioQueueEntry> get radioQueue => _radioQueue;
   bool get isSendingMessage => _isSendingMessage;
@@ -661,7 +655,6 @@ class CommsController extends ChangeNotifier {
         _socialChatMessages = const [];
         _disconnectSocialChatSocket();
       }
-      await _commsRemoteDataSource.joinSocialChatChannel(channel.id);
       await _loadSocialChatMessages(channel.id);
       if (!_disposed) _connectSocialChatSocket(channel.id);
       _socialChatError = null;
@@ -671,43 +664,7 @@ class CommsController extends ChangeNotifier {
     _notify();
   }
 
-  Future<void> loadSocialChatChannels() async {
-    _isLoadingSocialChatChannels = true;
-    _socialChatChannelsError = null;
-    _notify();
-    try {
-      final channels = await _commsRemoteDataSource.listSocialChatChannels();
-      if (_disposed) return;
-      _socialChatChannels = channels;
-      _socialChatChannelsError = null;
-    } catch (error) {
-      if (!_disposed) _socialChatChannelsError = 'Could not load channels: $error';
-    } finally {
-      if (!_disposed) {
-        _isLoadingSocialChatChannels = false;
-        _notify();
-      }
-    }
-  }
 
-  Future<void> joinSocialChatChannel(String channelId) async {
-    if (_disposed || channelId.isEmpty) return;
-    try {
-      await _commsRemoteDataSource.joinSocialChatChannel(channelId);
-      if (_disposed) return;
-      final channel = _socialChatChannels.firstWhere(
-        (c) => c.id == channelId,
-        orElse: () => SocialChatChannel(id: channelId, name: channelId),
-      );
-      _socialChatChannel = channel;
-      await _loadSocialChatMessages(channelId);
-      if (!_disposed) _connectSocialChatSocket(channelId);
-      // Refresh channel list to update join status
-      await loadSocialChatChannels();
-    } catch (error) {
-      if (!_disposed) _socialChatError = 'Could not join channel: $error';
-    }
-  }
 
   Future<void> _loadSocialChatMessages(String channelId) async {
     final messages = await _commsRemoteDataSource.getSocialChatMessages(

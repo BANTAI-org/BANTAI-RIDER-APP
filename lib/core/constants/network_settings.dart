@@ -90,9 +90,6 @@ class NetworkSettings {
       '/comms/${Uri.encodeComponent(channelId)}/radio/release';
   static const String socialVoiceJoinPath = '/social-comms/voice/join';
   static const String socialChatLoungePath = '/social-comms/chat/my-lounge';
-  static const String socialChatChannelsPath = '/social-comms/chat/channels';
-  static String socialChatJoinPath(String channelId) =>
-      '/social-comms/chat/${Uri.encodeComponent(channelId)}/join';
   static String socialChatMessagesPath(String channelId) =>
       '/social-comms/chat/${Uri.encodeComponent(channelId)}/messages';
   static String commsMessagesPath(String channelId) =>

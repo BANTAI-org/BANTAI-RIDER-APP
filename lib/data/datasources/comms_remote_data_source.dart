@@ -95,14 +95,7 @@ class CommsRemoteDataSource {
     return SocialChatChannel.fromJson(json);
   }
 
-  Future<List<SocialChatChannel>> listSocialChatChannels() async {
-    final json = await _api.getList(NetworkSettings.socialChatChannelsPath);
-    return json.map(SocialChatChannel.fromJson).toList(growable: false);
-  }
 
-  Future<void> joinSocialChatChannel(String channelId) async {
-    await _api.post(NetworkSettings.socialChatJoinPath(channelId), const {});
-  }
 
   Future<List<SocialChatMessage>> getSocialChatMessages(
     String channelId,
