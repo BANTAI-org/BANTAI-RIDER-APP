@@ -3,6 +3,7 @@ package com.example.banta_rider_app
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.provider.Settings
+import android.util.Log
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import com.cloudflare.realtimekit.RealtimeKitClient
@@ -185,31 +186,48 @@ class MainActivity : FlutterFragmentActivity() {
                         runOnUiThread { result.success(null) }
                     },
                     onFailure = { error ->
-                        voiceOperationInProgress = false
-                        if (voiceClient === client) voiceClient = null
-                        runOnUiThread {
-                            result.error("VOICE_RELEASE", error.message, error.code)
-                        }
+                        finishVoiceRelease(client, result, error)
                     },
                 )
             },
             onFailure = { error ->
+                Log.w(
+                    "RealtimeKitVoice",
+                    "leaveRoom failed; releasing the voice session anyway: " +
+                        "${error.message} (${error.code})",
+                )
                 client.release(
                     onSuccess = {
                         voiceOperationInProgress = false
                         if (voiceClient === client) voiceClient = null
-                        runOnUiThread { result.error("VOICE_LEAVE", error.message, error.code) }
+                        runOnUiThread { result.success(null) }
                     },
                     onFailure = { releaseError ->
-                        voiceOperationInProgress = false
-                        if (voiceClient === client) voiceClient = null
-                        runOnUiThread {
-                            result.error("VOICE_RELEASE", releaseError.message, releaseError.code)
-                        }
+                        finishVoiceRelease(client, result, releaseError)
                     },
                 )
             },
         )
+    }
+
+    private fun finishVoiceRelease(
+        client: RealtimeKitClient,
+        result: MethodChannel.Result,
+        error: com.cloudflare.realtimekit.errors.MeetingError,
+    ) {
+        voiceOperationInProgress = false
+        if (voiceClient === client) voiceClient = null
+        if (error.code.toString() == "1006") {
+            Log.w(
+                "RealtimeKitVoice",
+                "Release reported WebSocket closure 1006 after leaving; allowing a fresh join.",
+            )
+            runOnUiThread { result.success(null) }
+            return
+        }
+        runOnUiThread {
+            result.error("VOICE_RELEASE", error.message, error.code)
+        }
     }
 
     override fun onDestroy() {

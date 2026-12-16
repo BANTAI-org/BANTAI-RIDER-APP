@@ -135,7 +135,7 @@ void main() {
     },
   );
 
-  test('exposes dashboard failures separately from SOS errors', () async {
+  test('exposes dashboard failures separately from session errors', () async {
     final repository = _FakeSosRepository(
       shiftError: const ApiException(503, 'Unavailable'),
     );
@@ -152,7 +152,7 @@ void main() {
       controller.dashboardError,
       'Could not load ride status (503): Unavailable',
     );
-    expect(controller.sosError, isNull);
+    expect(controller.sessionError, isNull);
     expect(controller.isLoading, isFalse);
   });
 }

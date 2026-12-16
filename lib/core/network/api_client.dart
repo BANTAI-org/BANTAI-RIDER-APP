@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:developer' as developer;
 
 import 'package:http/http.dart' as http;
 
@@ -18,7 +19,12 @@ class ApiClient {
   final http.Client _client;
   final AuthTokenStorage _tokenStorage;
   final String _baseUrl;
-  Future<bool>? _refreshInProgress;
+  static Future<bool>? _refreshInProgress;
+
+  static Future<bool> refreshStoredSession() {
+    final client = ApiClient();
+    return client._refreshAccessToken().whenComplete(client.dispose);
+  }
 
   Future<Map<String, String>> _headers(
     bool authenticated, {
@@ -213,14 +219,16 @@ class ApiClient {
     try {
       return await refresh;
     } finally {
-      _refreshInProgress = null;
+      if (identical(_refreshInProgress, refresh)) {
+        _refreshInProgress = null;
+      }
     }
   }
 
   Future<bool> _performRefresh() async {
-    final token = await _tokenStorage.readRefreshToken();
-    if (token == null || token.isEmpty) return false;
     try {
+      final token = await _tokenStorage.readRefreshToken();
+      if (token == null || token.isEmpty) return false;
       final response = await _client
           .post(
             Uri.parse('$_baseUrl${NetworkSettings.refreshPath}'),
@@ -228,16 +236,32 @@ class ApiClient {
             body: '{}',
           )
           .timeout(NetworkSettings.requestTimeout);
-      if (response.statusCode < 200 || response.statusCode >= 300) return false;
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        developer.log(
+          'Access-token refresh failed with HTTP ${response.statusCode}.',
+          name: 'ApiClient',
+        );
+        return false;
+      }
       final decoded = jsonDecode(response.body);
-      if (decoded is! Map<String, dynamic>) return false;
+      if (decoded is! Map<String, dynamic>) {
+        throw const FormatException(
+          'Expected refreshed tokens as a JSON object.',
+        );
+      }
       final tokens = AuthTokensModel.fromJson(decoded);
       await _tokenStorage.save(
         tokens,
         keepSignedIn: await _tokenStorage.readKeepSignedIn(),
       );
       return true;
-    } catch (_) {
+    } catch (error, stackTrace) {
+      developer.log(
+        'Could not refresh the access token.',
+        name: 'ApiClient',
+        error: error,
+        stackTrace: stackTrace,
+      );
       return false;
     }
   }

@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:developer' as developer;
 
 import 'package:flutter/foundation.dart';
 
@@ -17,11 +18,30 @@ import '../../../data/datasources/comms_remote_data_source.dart';
 import '../../../data/datasources/profile_remote_data_source.dart';
 import '../../../data/services/realtimekit_voice_service.dart';
 import '../../../domain/entities/comms_data.dart';
+import '../../../domain/entities/open_incident.dart';
 import '../../../domain/repositories/sos_repository.dart';
 
 enum CommsMode { nearbyMap, radioChat, socialChat }
 
 enum CommsConnectionState { disconnected, connecting, connected, reconnecting }
+
+enum VoiceCallKind { incident, social }
+
+class IncidentCommsRoom {
+  const IncidentCommsRoom({
+    required this.incidentId,
+    required this.title,
+    required this.details,
+    required this.isOwner,
+    this.peerResponseStatus,
+  });
+
+  final String incidentId;
+  final String title;
+  final String details;
+  final bool isOwner;
+  final String? peerResponseStatus;
+}
 
 /// Radius of the "nearby" ring in metres. Keep in sync with the map panel
 /// (the 3 km circle) and with the radius the backend uses.
@@ -438,16 +458,32 @@ class CommsController extends ChangeNotifier {
   SocialChatChannel? _socialChatChannel;
   List<SocialChatMessage> _socialChatMessages = const [];
   String? _socialChatError;
+  bool _isJoiningSocialChat = false;
   bool _isSendingSocialChatMessage = false;
   List<CommsMessage> _messages = const [];
   List<RadioQueueEntry> _radioQueue = const [];
   bool _isSendingMessage = false;
+  List<ParticipantProfile> _channelParticipants = const [];
+  String? _participantNamesError;
+  String? _participantsLoadingChannelId;
+  String? _currentParticipantId;
+  List<OpenIncident> _ownIncidents = const [];
+  final Map<String, String> _peerResponseStatuses = {};
+  bool _isLoadingIncidentRooms = false;
+  bool _isSelectingIncidentRoom = false;
+  String? _selectingIncidentId;
+  String? _incidentRoomsError;
+  String? _selectedIncidentId;
+  bool _isIncidentRoomChatOpen = false;
+  int _roomSelectionOperation = 0;
   VoiceCallState _voiceCallState = VoiceCallState.disconnected;
+  VoiceCallKind? _voiceCallKind;
   bool _isVoiceActionInProgress = false;
   bool _isVoiceMuted = false;
   String? _voiceError;
   String? _voicePresenceError;
   String? _voiceGeohash;
+  String? _voiceDisplayName;
   final Map<String, String> _voicePeers = {};
   int _voicePeerCount = 0;
   int _voiceOperation = 0;
@@ -460,11 +496,42 @@ class CommsController extends ChangeNotifier {
   String? get connectionError => _connectionError;
   String? get commsError => _commsError;
   ActiveCommsChannel? get activeChannel => _activeChannel;
+  List<IncidentCommsRoom> get incidentRooms => _buildIncidentRooms();
+  bool get isLoadingIncidentRooms => _isLoadingIncidentRooms;
+  bool get isSelectingIncidentRoom => _isSelectingIncidentRoom;
+  String? get selectingIncidentId => _selectingIncidentId;
+  String? get incidentRoomsError => _incidentRoomsError;
+  bool get isIncidentRoomChatOpen => _isIncidentRoomChatOpen;
+  bool get isActiveIncidentOwner =>
+      _activeChannel != null &&
+      _ownIncidents.any(
+        (incident) => incident.id == _activeChannel!.incidentId,
+      );
+  bool get canMarkActiveIncidentEnRoute =>
+      _activeChannel != null &&
+      !isActiveIncidentOwner &&
+      !const {'en_route', 'on_scene'}.contains(
+        _peerResponseStatuses[_activeChannel!.incidentId]?.toLowerCase(),
+      );
   SocialChatChannel? get socialChatChannel => _socialChatChannel;
   List<SocialChatMessage> get socialChatMessages => _socialChatMessages;
   String? get socialChatError => _socialChatError;
+  bool get isJoiningSocialChat => _isJoiningSocialChat;
   bool get isSendingSocialChatMessage => _isSendingSocialChatMessage;
   List<CommsMessage> get messages => _messages;
+  int get participantCount => _channelParticipants.length;
+  String? get currentParticipantId => _currentParticipantId;
+  String? get participantNamesError => _participantNamesError;
+  String? participantNameFor(String? participantId) {
+    if (participantId == null) return null;
+    for (final participant in _channelParticipants) {
+      if (participant.id == participantId && participant.name.isNotEmpty) {
+        return participant.name;
+      }
+    }
+    return null;
+  }
+
   List<RadioQueueEntry> get radioQueue => _radioQueue;
   bool get isSendingMessage => _isSendingMessage;
   VoiceCallState get voiceCallState => _voiceCallState;
@@ -482,7 +549,12 @@ class CommsController extends ChangeNotifier {
 
   /// Whether the incident-specific voice call is joined.
   bool get canJoinIncidentVoice =>
-      _activeChannel != null && _voiceCallState == VoiceCallState.disconnected;
+      _activeChannel != null &&
+      (isActiveIncidentOwner ||
+          const {'en_route', 'on_scene'}.contains(
+            _peerResponseStatuses[_activeChannel!.incidentId]?.toLowerCase(),
+          )) &&
+      _voiceCallState == VoiceCallState.disconnected;
   bool get isIncidentVoiceJoined => _voiceCallState == VoiceCallState.joined;
 
   /// Riders and incidents inside [kNearbyRadiusMeters], most urgent first
@@ -537,14 +609,84 @@ class CommsController extends ChangeNotifier {
       refreshLocation(),
       connect(),
       refreshCommsChannel(),
+      refreshIncidentRooms(),
       refreshSocialChat(),
     ]);
   }
 
+  Future<void> onAppResumed() async {
+    if (_disposed) return;
+    await ApiClient.refreshStoredSession();
+    if (_disposed) return;
+
+    final shouldRefreshSocialChat = _socialChatChannel != null;
+    final reconnectVoicePresence =
+        _voiceCallState != VoiceCallState.disconnected &&
+        _voiceGeohash != null &&
+        _voiceDisplayName != null;
+    final voiceGeohash = _voiceGeohash;
+    final voiceDisplayName = _voiceDisplayName;
+
+    _reconnectTimer?.cancel();
+    _teardownSockets();
+    _disconnectChannelSocket();
+    _disconnectSocialChatSocket();
+    _disconnectVoicePresence();
+    _connectionState = CommsConnectionState.disconnected;
+
+    await refreshLocation();
+    await refreshIncidentRooms();
+    await connect();
+    final selectedRoom = _selectedIncidentId == null
+        ? null
+        : _findIncidentRoom(_selectedIncidentId!);
+    if (selectedRoom != null && _isIncidentRoomChatOpen) {
+      await _joinIncidentRoom(selectedRoom);
+    } else {
+      await _refreshActiveChannel();
+    }
+    if (shouldRefreshSocialChat) await refreshSocialChat();
+    if (reconnectVoicePresence &&
+        voiceGeohash != null &&
+        voiceDisplayName != null) {
+      try {
+        await _connectVoicePresence(
+          geohash: voiceGeohash,
+          displayName: voiceDisplayName,
+          operation: _voiceOperation,
+        );
+      } catch (error) {
+        if (_disposed) return;
+        _voicePresenceError = 'Nearby voice presence unavailable: $error';
+        _notify();
+      }
+    }
+  }
+
   void selectMode(CommsMode mode) {
     if (_mode == mode) return;
+    if (_mode == CommsMode.radioChat &&
+        mode != CommsMode.radioChat &&
+        _isIncidentRoomChatOpen) {
+      unawaited(closeIncidentRoomChat());
+    }
     _mode = mode;
     _notify();
+  }
+
+  Future<void> closeIncidentRoomChat() async {
+    if (_disposed || !_isIncidentRoomChatOpen) return;
+    _isIncidentRoomChatOpen = false;
+    _messages = const [];
+    _radioQueue = const [];
+    _channelParticipants = const [];
+    _participantNamesError = null;
+    _disconnectChannelSocket();
+    _notify();
+    if (_voiceCallKind == VoiceCallKind.incident &&
+        _voiceCallState != VoiceCallState.disconnected) {
+      await leaveVoiceCall();
+    }
   }
 
   // ---------------------------------------------------------------------
@@ -641,12 +783,135 @@ class CommsController extends ChangeNotifier {
 
   Future<void> refreshCommsChannel() => _refreshActiveChannel();
 
+  Future<void> refreshIncidentRooms() async {
+    if (_disposed) return;
+    _isLoadingIncidentRooms = true;
+    _incidentRoomsError = null;
+    _notify();
+    try {
+      final incidents = await _locationRepository.getOpenIncidents();
+      if (_disposed) return;
+      _ownIncidents = incidents
+          .where(
+            (incident) => !_terminalStatuses.contains(
+              NearbyRider.normalizeStatus(
+                NearbyRider.rawStatus({'status': incident.status}),
+              ),
+            ),
+          )
+          .toList(growable: false);
+    } catch (error) {
+      if (_disposed) return;
+      _incidentRoomsError = 'Could not load your active incidents: $error';
+    } finally {
+      if (!_disposed) {
+        _isLoadingIncidentRooms = false;
+        _notify();
+      }
+    }
+  }
+
+  List<IncidentCommsRoom> _buildIncidentRooms() {
+    final rooms = <IncidentCommsRoom>[];
+    final incidentIds = <String>{};
+    for (final incident in _ownIncidents) {
+      incidentIds.add(incident.id);
+      rooms.add(
+        IncidentCommsRoom(
+          incidentId: incident.id,
+          title: 'My incident',
+          details: incident.status.replaceAll('_', ' '),
+          isOwner: true,
+        ),
+      );
+    }
+    for (final rider in _visible) {
+      if (!incidentIds.add(rider.id)) continue;
+      rooms.add(
+        IncidentCommsRoom(
+          incidentId: rider.id,
+          title: rider.riderName?.trim().isNotEmpty == true
+              ? rider.riderName!.trim()
+              : 'Peer rider incident',
+          details: [
+            if (rider.status.isNotEmpty) rider.status,
+            if (rider.location.isNotEmpty) rider.location,
+          ].join(' · '),
+          isOwner: false,
+          peerResponseStatus: _peerResponseStatuses[rider.id],
+        ),
+      );
+    }
+    final activeChannel = _activeChannel;
+    if (activeChannel != null && incidentIds.add(activeChannel.incidentId)) {
+      rooms.add(
+        IncidentCommsRoom(
+          incidentId: activeChannel.incidentId,
+          title: activeChannel.channelName,
+          details: activeChannel.incidentStatus.replaceAll('_', ' '),
+          isOwner: false,
+          peerResponseStatus: _peerResponseStatuses[activeChannel.incidentId],
+        ),
+      );
+    }
+    return List.unmodifiable(rooms);
+  }
+
+  IncidentCommsRoom? _findIncidentRoom(String incidentId) {
+    for (final room in incidentRooms) {
+      if (room.incidentId == incidentId) return room;
+    }
+    return null;
+  }
+
+  Future<void> selectCommsRoom(IncidentCommsRoom room) async {
+    if (_disposed) return;
+    final operation = ++_roomSelectionOperation;
+    _isSelectingIncidentRoom = true;
+    _selectingIncidentId = room.incidentId;
+    _commsError = null;
+    _notify();
+    try {
+      if (!room.isOwner) {
+        final status = _peerResponseStatuses[room.incidentId]?.toLowerCase();
+        if (!const {'acknowledged', 'en_route', 'on_scene'}.contains(status)) {
+          await _commsRemoteDataSource.recordPeerResponse(
+            incidentId: room.incidentId,
+            status: 'acknowledged',
+          );
+          if (_disposed || operation != _roomSelectionOperation) return;
+          _peerResponseStatuses[room.incidentId] = 'acknowledged';
+        }
+      }
+      if (operation == _roomSelectionOperation) {
+        await _joinIncidentRoom(room, selectionOperation: operation);
+      }
+    } catch (error) {
+      if (!_disposed && operation == _roomSelectionOperation) {
+        _commsError = 'Could not respond to incident: $error';
+      }
+    } finally {
+      if (!_disposed && operation == _roomSelectionOperation) {
+        _isSelectingIncidentRoom = false;
+        _selectingIncidentId = null;
+        _notify();
+      }
+    }
+  }
+
   Future<void> refreshSocialChat() async {
     try {
       final channel = await _commsRemoteDataSource.getSocialChatLounge();
       if (_disposed) return;
       final changed = _socialChatChannel?.id != channel.id;
       _socialChatChannel = channel;
+      if (!channel.isJoined) {
+        _socialChatMessages = const [];
+        _disconnectSocialChatSocket();
+        _socialChatError = null;
+        _notify();
+        return;
+      }
       if (changed) {
         _socialChatMessages = const [];
         _disconnectSocialChatSocket();
@@ -658,6 +923,30 @@ class CommsController extends ChangeNotifier {
       if (!_disposed) _socialChatError = 'Could not load social chat: $error';
     }
     _notify();
+  }
+
+  Future<void> joinSocialChatLounge() async {
+    final channel = _socialChatChannel;
+    if (_disposed ||
+        _isJoiningSocialChat ||
+        channel == null ||
+        channel.isJoined) {
+      return;
+    }
+
+    _isJoiningSocialChat = true;
+    _socialChatError = null;
+    _notify();
+    try {
+      await _commsRemoteDataSource.joinSocialChatLounge(channel.id);
+      if (_disposed) return;
+      await refreshSocialChat();
+    } catch (error) {
+      if (!_disposed) _socialChatError = 'Could not join social chat: $error';
+    } finally {
+      _isJoiningSocialChat = false;
+      _notify();
+    }
   }
 
   Future<void> _loadSocialChatMessages(String channelId) async {
@@ -743,6 +1032,7 @@ class CommsController extends ChangeNotifier {
         content,
       );
       if (_disposed) return;
+      _currentParticipantId = message.senderId;
       if (!_socialChatMessages.any((item) => item.id == message.id)) {
         _socialChatMessages = [..._socialChatMessages, message]
           ..sort((a, b) => a.createdAt.compareTo(b.createdAt));
@@ -757,24 +1047,24 @@ class CommsController extends ChangeNotifier {
 
   Future<void> selectRescueChannel(String incidentId) async {
     if (_disposed || incidentId.isEmpty) return;
-    await _refreshActiveChannel(waitForCreation: true);
-    if (_disposed) return;
-    final channel = _activeChannel;
-    if (channel != null && channel.incidentId == incidentId) {
-      await _connectChannelSocket(channel.channelId, _channelGeneration);
+    final room = _findIncidentRoom(incidentId);
+    if (room == null) {
+      _commsError = 'This incident is not available in the room list.';
+      _notify();
       return;
     }
-    _commsError = null;
-    _notify();
+    await selectCommsRoom(room);
   }
 
-  /// Record that this rider is responding to an incident, then join its
-  /// tactical comms channel (chat + voice).
-  Future<void> respondToIncident({
+  /// Record the response state, then join the incident chat room.
+  Future<bool> respondToIncident({
     required String incidentId,
     required String status,
   }) async {
-    if (_disposed || incidentId.isEmpty) return;
+    if (_disposed || incidentId.isEmpty) return false;
+    final operation = ++_roomSelectionOperation;
+    _isSelectingIncidentRoom = true;
+    _selectingIncidentId = incidentId;
     _commsError = null;
     _notify();
     try {
@@ -782,12 +1072,118 @@ class CommsController extends ChangeNotifier {
         incidentId: incidentId,
         status: status,
       );
-      if (_disposed) return;
-      await selectRescueChannel(incidentId);
+      if (_disposed || operation != _roomSelectionOperation) return false;
+      _peerResponseStatuses[incidentId] = status.toLowerCase();
+      final room = _findIncidentRoom(incidentId);
+      if (room == null) {
+        _commsError = 'This incident is not available in the room list.';
+        _notify();
+        return false;
+      }
+      await _joinIncidentRoom(room, selectionOperation: operation);
+      return true;
     } catch (error) {
-      if (_disposed) return;
-      _commsError = 'Could not respond to incident: $error';
+      if (!_disposed && operation == _roomSelectionOperation) {
+        _commsError = 'Could not respond to incident: $error';
+        _notify();
+      }
+      return false;
+    } finally {
+      if (!_disposed && operation == _roomSelectionOperation) {
+        _isSelectingIncidentRoom = false;
+        _selectingIncidentId = null;
+        _notify();
+      }
+    }
+  }
+
+  Future<void> _joinIncidentRoom(
+    IncidentCommsRoom room, {
+    int? selectionOperation,
+  }) async {
+    final generation = ++_channelGeneration;
+    _isSelectingIncidentRoom = true;
+    _selectingIncidentId = room.incidentId;
+    _commsError = null;
+    _notify();
+    try {
+      if (_activeChannel?.incidentId != room.incidentId &&
+          _voiceCallState != VoiceCallState.disconnected) {
+        await leaveVoiceCall();
+      }
+      if (_disposed ||
+          generation != _channelGeneration ||
+          (selectionOperation != null &&
+              selectionOperation != _roomSelectionOperation)) {
+        return;
+      }
+
+      final displayName = await _commsRemoteDataSource.getRiderDisplayName();
+      if (_disposed ||
+          generation != _channelGeneration ||
+          (selectionOperation != null &&
+              selectionOperation != _roomSelectionOperation)) {
+        return;
+      }
+      final credentials = await _commsRemoteDataSource.joinIncidentVoice(
+        incidentId: room.incidentId,
+        displayName: displayName,
+      );
+      if (_disposed ||
+          generation != _channelGeneration ||
+          (selectionOperation != null &&
+              selectionOperation != _roomSelectionOperation)) {
+        return;
+      }
+
+      final channelChanged = _activeChannel?.channelId != credentials.channelId;
+      _selectedIncidentId = room.incidentId;
+      _activeChannel = ActiveCommsChannel(
+        channelId: credentials.channelId,
+        incidentId: room.incidentId,
+        channelName: room.title,
+        incidentStatus: room.details,
+      );
+      _isIncidentRoomChatOpen = true;
+      if (channelChanged) {
+        _messages = const [];
+        _radioQueue = const [];
+        _channelParticipants = const [];
+        _participantNamesError = null;
+        _disconnectChannelSocket();
+      }
+      final profile = credentials.profile;
+      if (profile != null) {
+        _currentParticipantId = profile.id;
+        _channelParticipants = [
+          ..._channelParticipants.where(
+            (participant) => participant.id != profile.id,
+          ),
+          profile,
+        ];
+      }
       _notify();
+      await _loadCommsSnapshot(credentials.channelId, generation);
+      if (_disposed || generation != _channelGeneration) return;
+      await _connectChannelSocket(credentials.channelId, generation);
+    } catch (error) {
+      if (_disposed ||
+          generation != _channelGeneration ||
+          (selectionOperation != null &&
+              selectionOperation != _roomSelectionOperation)) {
+        return;
+      }
+      _commsError = 'Could not join incident chat: $error';
+      _notify();
+    } finally {
+      if (!_disposed &&
+          generation == _channelGeneration &&
+          (selectionOperation == null ||
+              selectionOperation == _roomSelectionOperation)) {
+        _isSelectingIncidentRoom = false;
+        _selectingIncidentId = null;
+        _notify();
+      }
     }
   }
 
@@ -796,11 +1192,13 @@ class CommsController extends ChangeNotifier {
     final channel = _activeChannel;
     if (_disposed ||
         channel == null ||
+        !canJoinIncidentVoice ||
         _voiceCallState != VoiceCallState.disconnected) {
       return;
     }
 
     final operation = ++_voiceOperation;
+    _voiceCallKind = VoiceCallKind.incident;
     _voiceCallState = VoiceCallState.joining;
     _voiceError = null;
     _notify();
@@ -832,8 +1230,18 @@ class CommsController extends ChangeNotifier {
         meetingId: credentials.meetingId,
         authToken: credentials.authToken,
       );
-      if (_disposed || operation != _voiceOperation) {
-        await _voiceService.leave();
+      if (_disposed) return;
+      if (operation != _voiceOperation) {
+        try {
+          await _voiceService.leave();
+        } catch (error, stackTrace) {
+          developer.log(
+            'Could not leave incident voice after cancelling a join',
+            name: 'CommsController',
+            error: error,
+            stackTrace: stackTrace,
+          );
+        }
         return;
       }
 
@@ -843,6 +1251,7 @@ class CommsController extends ChangeNotifier {
     } catch (error) {
       if (_disposed || operation != _voiceOperation) return;
       _voiceCallState = VoiceCallState.disconnected;
+      _voiceCallKind = null;
       _voiceError = 'Could not join incident voice: $error';
     } finally {
       if (!_disposed && operation == _voiceOperation) _notify();
@@ -863,25 +1272,43 @@ class CommsController extends ChangeNotifier {
 
       final changed = _activeChannel?.channelId != channel?.channelId;
 
+      if (_selectedIncidentId != null &&
+          channel != null &&
+          channel.incidentId != _selectedIncidentId) {
+        return;
+      }
+
       if (channel == null) {
         _activeChannel = null;
+        _selectedIncidentId = null;
+        _isIncidentRoomChatOpen = false;
         _messages = const [];
         _radioQueue = const [];
+        _channelParticipants = const [];
+        _participantNamesError = null;
         _commsError = null;
         _disconnectChannelSocket();
+        if (_voiceCallKind == VoiceCallKind.incident &&
+            _voiceCallState != VoiceCallState.disconnected) {
+          unawaited(leaveVoiceCall());
+        }
         _notify();
         return;
       }
 
       _activeChannel = channel;
+      _selectedIncidentId ??= channel.incidentId;
       _commsError = null;
       if (changed) {
         _messages = const [];
         _radioQueue = const [];
+        _channelParticipants = const [];
+        _participantNamesError = null;
         _disconnectChannelSocket();
       }
       _notify();
 
+      if (!_isIncidentRoomChatOpen) return;
       await _loadCommsSnapshot(channel.channelId, generation);
       if (_disposed || generation != _channelGeneration) return;
       await _connectChannelSocket(channel.channelId, generation);
@@ -914,6 +1341,45 @@ class CommsController extends ChangeNotifier {
       }
       _commsError = 'Could not refresh comms messages and queue: $error';
       _notify();
+    }
+    await _loadChannelParticipants(channelId, generation);
+  }
+
+  Future<void> _loadChannelParticipants(
+    String channelId,
+    int generation,
+  ) async {
+    if (_disposed ||
+        generation != _channelGeneration ||
+        _activeChannel?.channelId != channelId ||
+        _participantsLoadingChannelId == channelId) {
+      return;
+    }
+    _participantsLoadingChannelId = channelId;
+    try {
+      final participants = await _commsRemoteDataSource.getParticipants(
+        channelId,
+      );
+      if (_disposed ||
+          generation != _channelGeneration ||
+          _activeChannel?.channelId != channelId) {
+        return;
+      }
+      _channelParticipants = participants;
+      _participantNamesError = null;
+      _notify();
+    } catch (error) {
+      if (_disposed ||
+          generation != _channelGeneration ||
+          _activeChannel?.channelId != channelId) {
+        return;
+      }
+      _participantNamesError = 'Could not load participant names: $error';
+      _notify();
+    } finally {
+      if (_participantsLoadingChannelId == channelId) {
+        _participantsLoadingChannelId = null;
+      }
     }
   }
 
@@ -956,6 +1422,7 @@ class CommsController extends ChangeNotifier {
     });
     socket.on('comms.message_new', _handleCommsMessage);
     socket.on('comms.queue_updated', _handleRadioQueueUpdate);
+    socket.on('comms.channel_closed', _handleIncidentChannelClosed);
     socket.on('connect_error', (error) {
       if (!_isCurrentChannelSocket(socket)) return;
       _commsError = 'Could not connect to the comms channel: $error';
@@ -985,11 +1452,45 @@ class CommsController extends ChangeNotifier {
       if (json == null) {
         throw const FormatException('The comms message must be an object.');
       }
-      _appendCommsMessage(CommsMessage.fromJson(json));
+      final message = CommsMessage.fromJson(json);
+      _appendCommsMessage(message);
+      if (message.senderId != null &&
+          participantNameFor(message.senderId) == null) {
+        unawaited(
+          _loadChannelParticipants(message.channelId, _channelGeneration),
+        );
+      }
     } on FormatException catch (error) {
       _commsError = error.message;
       _notify();
     }
+  }
+
+  void _handleIncidentChannelClosed(dynamic raw) {
+    final payload = _asMap(raw);
+    final channelId = payload?['channelId'] ?? payload?['channel_id'];
+    final activeChannel = _activeChannel;
+    if (activeChannel == null ||
+        (channelId is String && channelId != activeChannel.channelId)) {
+      return;
+    }
+
+    ++_channelGeneration;
+    _isIncidentRoomChatOpen = false;
+    _activeChannel = null;
+    _selectedIncidentId = null;
+    _messages = const [];
+    _radioQueue = const [];
+    _channelParticipants = const [];
+    _participantNamesError = null;
+    _commsError = null;
+    _disconnectChannelSocket();
+    if (_voiceCallKind == VoiceCallKind.incident &&
+        _voiceCallState != VoiceCallState.disconnected) {
+      unawaited(leaveVoiceCall());
+    }
+    _notify();
+    unawaited(refreshIncidentRooms());
   }
 
   void _handleRadioQueueUpdate(dynamic raw) {
@@ -1065,6 +1566,7 @@ class CommsController extends ChangeNotifier {
     }
 
     final operation = ++_voiceOperation;
+    _voiceCallKind = VoiceCallKind.social;
     _voiceCallState = VoiceCallState.joining;
     _voiceError = null;
     _notify();
@@ -1094,6 +1596,7 @@ class CommsController extends ChangeNotifier {
       if (_disposed || operation != _voiceOperation) return;
 
       _voiceGeohash = credentials.geohash;
+      _voiceDisplayName = displayName;
       await _connectVoicePresence(
         geohash: credentials.geohash,
         displayName: displayName,
@@ -1107,6 +1610,7 @@ class CommsController extends ChangeNotifier {
       );
       if (_disposed || operation != _voiceOperation) {
         await _voiceService.leave();
+        _disconnectVoicePresence();
         return;
       }
 
@@ -1117,6 +1621,7 @@ class CommsController extends ChangeNotifier {
       if (_disposed || operation != _voiceOperation) return;
       _disconnectVoicePresence();
       _voiceCallState = VoiceCallState.disconnected;
+      _voiceCallKind = null;
       _voiceError = 'Could not join voice: $error';
     } finally {
       if (!_disposed && operation == _voiceOperation) _notify();
@@ -1144,7 +1649,23 @@ class CommsController extends ChangeNotifier {
   }
 
   Future<void> leaveVoiceCall() async {
-    if (_disposed || _voiceCallState == VoiceCallState.disconnected) return;
+    if (_disposed ||
+        _voiceCallState == VoiceCallState.disconnected ||
+        _voiceCallState == VoiceCallState.leaving) {
+      return;
+    }
+
+    if (_voiceCallState == VoiceCallState.joining) {
+      ++_voiceOperation;
+      _voiceCallState = VoiceCallState.disconnected;
+      _voiceCallKind = null;
+      _disconnectVoicePresence();
+      _voiceDisplayName = null;
+      _isVoiceMuted = false;
+      _voiceError = null;
+      _notify();
+      return;
+    }
 
     ++_voiceOperation;
     _voiceCallState = VoiceCallState.leaving;
@@ -1157,6 +1678,8 @@ class CommsController extends ChangeNotifier {
     } finally {
       _disconnectVoicePresence();
       _voiceCallState = VoiceCallState.disconnected;
+      _voiceCallKind = null;
+      _voiceDisplayName = null;
       _isVoiceMuted = false;
       _isVoiceActionInProgress = false;
       _notify();
@@ -1416,6 +1939,7 @@ class CommsController extends ChangeNotifier {
       if (incidentId is String) {
         _riders.remove(incidentId);
         _lastSeen.remove(incidentId);
+        _peerResponseStatuses.remove(incidentId);
         _notify();
       }
       return;
@@ -1433,14 +1957,31 @@ class CommsController extends ChangeNotifier {
           'distance_meters': payload['distanceMeters'],
       });
       _notify();
-      if (type == 'incident.created') {
+      if (type == 'incident.created' || type == 'incident.status_changed') {
+        unawaited(refreshIncidentRooms());
+      }
+      if (type == 'incident.created' && _selectedIncidentId == null) {
         unawaited(_refreshActiveChannel(waitForCreation: true));
       } else if (type == 'incident.status_changed' &&
           _terminalStatuses.contains(
             NearbyRider.normalizeStatus(
               NearbyRider.rawStatus({'status': payload['status']}),
             ),
-          )) {
+          ) &&
+          _selectedIncidentId == incidentId) {
+        ++_channelGeneration;
+        _selectedIncidentId = null;
+        _activeChannel = null;
+        _isIncidentRoomChatOpen = false;
+        _messages = const [];
+        _radioQueue = const [];
+        _channelParticipants = const [];
+        _participantNamesError = null;
+        _disconnectChannelSocket();
+        if (_voiceCallKind == VoiceCallKind.incident &&
+            _voiceCallState != VoiceCallState.disconnected) {
+          unawaited(leaveVoiceCall());
+        }
         unawaited(_refreshActiveChannel());
       }
       return;
@@ -1763,6 +2304,7 @@ class CommsController extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     _disconnectVoicePresence();
+    _voiceCallKind = null;
     if (_voiceCallState != VoiceCallState.disconnected) {
       ++_voiceOperation;
       _voiceCallState = VoiceCallState.disconnected;

@@ -2,15 +2,10 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
-import '../../../core/network/api_client.dart';
-import '../../../data/datasources/comms_remote_data_source.dart';
-import '../../../data/services/realtimekit_voice_service.dart';
-import '../../../data/datasources/rider_remote_data_source.dart';
-import '../../../data/repositories/sos_repository_impl.dart';
 import '../controllers/rescue_controller.dart';
+import '../controllers/rescue_controller_factory.dart';
 import '../widgets/active_rescue_widget.dart';
 import '../widgets/rescue_safe_widget.dart';
-import 'comms.dart';
 
 class RescuePage extends StatefulWidget {
   const RescuePage({super.key, this.controller, this.onNavigateToComms});
@@ -22,7 +17,7 @@ class RescuePage extends StatefulWidget {
   State<RescuePage> createState() => _RescuePageState();
 }
 
-class _RescuePageState extends State<RescuePage> {
+class _RescuePageState extends State<RescuePage> with WidgetsBindingObserver {
   late final RescueController _controller;
   late final bool _ownsController;
   bool _hasNavigatedToComms = false;
@@ -30,6 +25,7 @@ class _RescuePageState extends State<RescuePage> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _controller = widget.controller ?? _createRescueController();
     _ownsController = widget.controller == null;
     _controller.addListener(_refresh);
@@ -38,16 +34,12 @@ class _RescuePageState extends State<RescuePage> {
   }
 
   RescueController _createRescueController() {
-    final api = ApiClient();
-    return RescueController(
-      SosRepositoryImpl(RiderRemoteDataSource(api)),
-      commsDataSource: CommsRemoteDataSource(api),
-      voiceService: RealtimeKitVoiceService(),
-    );
+    return createRescueController();
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _controller.removeListener(_refresh);
     if (_ownsController) {
       _controller.dispose();
@@ -56,6 +48,13 @@ class _RescuePageState extends State<RescuePage> {
   }
 
   void _refresh() => setState(() {});
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      unawaited(_controller.onAppResumed());
+    }
+  }
 
   void _handleRescueActiveChanged() {
     if (_controller.isRescueActive && !_hasNavigatedToComms) {

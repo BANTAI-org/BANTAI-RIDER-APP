@@ -95,6 +95,10 @@ class CommsRemoteDataSource {
     return SocialChatChannel.fromJson(json);
   }
 
+  Future<void> joinSocialChatLounge(String channelId) async {
+    await _api.post(NetworkSettings.socialChatJoinPath(channelId), {});
+  }
+
 
 
   Future<List<SocialChatMessage>> getSocialChatMessages(
@@ -122,6 +126,13 @@ class CommsRemoteDataSource {
       '${NetworkSettings.commsMessagesPath(channelId)}?limit=50',
     );
     return json.map(CommsMessage.fromJson).toList(growable: false);
+  }
+
+  Future<List<ParticipantProfile>> getParticipants(String channelId) async {
+    final json = await _api.getList(
+      NetworkSettings.commsParticipantsPath(channelId),
+    );
+    return json.map(ParticipantProfile.fromJson).toList(growable: false);
   }
 
   Future<CommsMessage> sendMessage(String channelId, String content) async {

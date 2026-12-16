@@ -7,6 +7,7 @@ import 'package:geolocator/geolocator.dart';
 import 'package:socket_io_client/socket_io_client.dart' as io;
 
 import '../../../core/constants/network_settings.dart';
+import '../../../core/network/api_client.dart';
 import '../../../core/storage/auth_token_storage.dart';
 import '../../../data/datasources/comms_remote_data_source.dart';
 import '../../../data/services/realtimekit_voice_service.dart';
@@ -58,6 +59,7 @@ class RescueController extends ChangeNotifier {
   String? _voiceChannelId;
   String? _voiceError;
   bool _isVoiceJoining = false;
+  Future<void>? _voiceDisconnectTask;
   bool _isMicMuted = true;
   bool _isMicActionInProgress = false;
   bool _isMicQueued = false;
@@ -184,6 +186,36 @@ class RescueController extends ChangeNotifier {
     }
   }
 
+  Future<void> onAppResumed() async {
+    if (_isDisposed) return;
+    await ApiClient.refreshStoredSession();
+    if (_isDisposed) return;
+
+    try {
+      final accessToken = await _tokenStorage.readAccessToken();
+      if (_isDisposed) return;
+      if (accessToken == null || accessToken.isEmpty) {
+        _hasConnectionError = true;
+        _notifyIfAlive();
+        return;
+      }
+
+      final channelId = _commsChannelId;
+      await _socketService.connect(accessToken: accessToken);
+      if (_isDisposed || channelId == null) return;
+      await _connectCommsSocket(channelId);
+    } catch (error, stackTrace) {
+      developer.log(
+        'Could not reconnect rescue sockets after app resume',
+        name: 'RescueController',
+        error: error,
+        stackTrace: stackTrace,
+      );
+      _hasConnectionError = true;
+      _notifyIfAlive();
+    }
+  }
+
   void _handleSocketReady(_) {
     if (_isDisposed) return;
     _hasConnectionError = false;
@@ -293,7 +325,7 @@ class RescueController extends ChangeNotifier {
         } else {
           _isRescueActive = false;
         }
-        unawaited(disconnectIncidentVoice());
+        unawaited(_disconnectIncidentVoiceAndResume());
       }
     } catch (error, stackTrace) {
       developer.log(
@@ -346,7 +378,7 @@ class RescueController extends ChangeNotifier {
       } else {
         _isRescueActive = false;
       }
-      unawaited(disconnectIncidentVoice());
+      unawaited(_disconnectIncidentVoiceAndResume());
     }
     notifyListeners();
   }
@@ -489,21 +521,42 @@ class RescueController extends ChangeNotifier {
     }
   }
 
-  Future<void> disconnectIncidentVoice() async {
+  Future<void> disconnectIncidentVoice() {
+    unawaited(_disconnectCommsSocket());
+    if (!isVoiceConnected) return Future<void>.value();
+    final running = _voiceDisconnectTask;
+    if (running != null) return running;
+
+    final task = _performDisconnectIncidentVoice();
+    _voiceDisconnectTask = task;
+    return task.whenComplete(() {
+      if (identical(_voiceDisconnectTask, task)) {
+        _voiceDisconnectTask = null;
+      }
+    });
+  }
+
+  Future<void> _performDisconnectIncidentVoice() async {
     final channelId = _voiceChannelId;
     final commsDataSource = _commsDataSource;
-    if (!isVoiceConnected) return;
-    unawaited(_disconnectCommsSocket());
-    try {
-      if (!_isMicMuted &&
-          channelId != null &&
-          _micQueueId != null &&
-          commsDataSource != null) {
+    _voiceError = null;
+    if (channelId != null && _micQueueId != null && commsDataSource != null) {
+      try {
         await commsDataSource.releaseIncidentMicrophone(
           channelId: channelId,
           queueId: _micQueueId!,
         );
+      } catch (error, stackTrace) {
+        developer.log(
+          'Could not release the incident microphone before leaving voice',
+          name: 'RescueController',
+          error: error,
+          stackTrace: stackTrace,
+        );
+        _voiceError = 'Could not release the radio request before leaving.';
       }
+    }
+    try {
       await _voiceService.leave();
     } catch (error, stackTrace) {
       developer.log(
@@ -512,12 +565,20 @@ class RescueController extends ChangeNotifier {
         error: error,
         stackTrace: stackTrace,
       );
+      _voiceError ??= 'Could not leave incident voice.';
     } finally {
       _voiceChannelId = null;
       _isMicMuted = true;
       _isMicQueued = false;
       _micQueueId = null;
       _notifyIfAlive();
+    }
+  }
+
+  Future<void> _disconnectIncidentVoiceAndResume() async {
+    await disconnectIncidentVoice();
+    if (!_isDisposed && _activeIncidentId != null) {
+      await connectIncidentVoice();
     }
   }
 
@@ -735,7 +796,10 @@ class RescueController extends ChangeNotifier {
   }
 
   void _handleChannelClosed(dynamic data) {
-    final reason = data is Map<String, dynamic> ? data['reason'] : null;
+    final payload = data is Map<String, dynamic> ? data : null;
+    final channelId = payload?['channelId'] ?? payload?['channel_id'];
+    if (channelId is String && channelId != _commsChannelId) return;
+    final reason = payload?['reason'];
     _addAnnouncement(
       reason == 'incident_resolved'
           ? 'Incident resolved. Voice channel closed.'
@@ -743,7 +807,24 @@ class RescueController extends ChangeNotifier {
           ? 'Incident cancelled. Voice channel closed.'
           : 'Voice channel closed.',
     );
-    unawaited(disconnectIncidentVoice());
+    final incidentId = _activeIncidentId;
+    if (incidentId != null) {
+      _incidentStatus = reason == 'incident_resolved'
+          ? 'RESOLVED'
+          : 'CANCELLED';
+      _openIncidents = _openIncidents
+          .where((incident) => incident.id != incidentId)
+          .toList(growable: false);
+      _activeIncidentId = null;
+      _trackingUpdate = null;
+      if (_openIncidents.isNotEmpty) {
+        _selectIncidentState(_openIncidents.first);
+      } else {
+        _isRescueActive = false;
+      }
+    }
+    unawaited(_disconnectIncidentVoiceAndResume());
+    _notifyIfAlive();
   }
 
   Future<void> _disconnectCommsSocket() async {

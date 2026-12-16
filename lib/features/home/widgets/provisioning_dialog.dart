@@ -80,7 +80,7 @@ class _ProvisioningDialogState extends State<ProvisioningDialog> {
             style: TextStyle(color: Colors.grey),
           ),
           const SizedBox(height: 12),
-          if (widget.controller.isRegisteringDevice)
+          if (widget.controller.isPairingProvisionedDevice)
             const Row(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
@@ -90,26 +90,26 @@ class _ProvisioningDialogState extends State<ProvisioningDialog> {
                   child: CircularProgressIndicator(strokeWidth: 2),
                 ),
                 SizedBox(width: 8),
-                Text('Registering device...'),
+                Text('Pairing device...'),
               ],
             )
-          else if (widget.controller.registrationError != null)
+          else if (widget.controller.devicePairingError != null)
             Column(
               children: [
                 Text(
-                  widget.controller.registrationError!,
+                  widget.controller.devicePairingError!,
                   textAlign: TextAlign.center,
                   style: const TextStyle(color: Colors.red),
                 ),
                 TextButton(
-                  onPressed: widget.controller.registerProvisionedDevice,
-                  child: const Text('Retry registration'),
+                  onPressed: widget.controller.pairProvisionedDevice,
+                  child: const Text('Retry pairing'),
                 ),
               ],
             )
           else
             const Text(
-              'Device registered with the backend.',
+              'Device paired with your account.',
               textAlign: TextAlign.center,
               style: TextStyle(color: Colors.green),
             ),

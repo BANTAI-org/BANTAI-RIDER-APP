@@ -95,6 +95,63 @@ void main() {
     expect(await dataSource.getActiveChannel(), isNull);
   });
 
+  test('loads participant names from the channel roster endpoint', () async {
+    http.Request? sentRequest;
+    final dataSource = CommsRemoteDataSource(
+      ApiClient(
+        baseUrl: 'https://api.example.test',
+        tokenStorage: _FakeAuthTokenStorage(),
+        client: MockClient((request) async {
+          sentRequest = request;
+          return http.Response(
+            jsonEncode([
+              {
+                'id': 'driver-1',
+                'name': 'Juan Cruz',
+                'avatar_url': null,
+                'role': 'peer',
+                'joined_at': '2026-12-09T08:00:00.000Z',
+                'service_provider': null,
+                'service_id': null,
+                'rank': null,
+                'agency': null,
+                'command_center_id': null,
+                'command_center_name': null,
+              },
+            ]),
+            200,
+          );
+        }),
+      ),
+    );
+
+    final participants = await dataSource.getParticipants('channel-1');
+
+    expect(sentRequest?.url.path, '/comms/channel-1/participants');
+    expect(participants.single.id, 'driver-1');
+    expect(participants.single.name, 'Juan Cruz');
+  });
+
+  test('joins the social lounge using its channel endpoint', () async {
+    http.Request? sentRequest;
+    final dataSource = CommsRemoteDataSource(
+      ApiClient(
+        baseUrl: 'https://api.example.test',
+        tokenStorage: _FakeAuthTokenStorage(),
+        client: MockClient((request) async {
+          sentRequest = request;
+          return http.Response('{"success":true}', 200);
+        }),
+      ),
+    );
+
+    await dataSource.joinSocialChatLounge('channel-1');
+
+    expect(sentRequest?.method, 'POST');
+    expect(sentRequest?.url.path, '/social-comms/chat/channel-1/join');
+    expect(jsonDecode(sentRequest!.body), isEmpty);
+  });
+
   test('sends text messages to the active channel endpoint', () async {
     http.Request? sentRequest;
     final dataSource = CommsRemoteDataSource(

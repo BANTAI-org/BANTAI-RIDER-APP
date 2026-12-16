@@ -6,6 +6,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../controllers/comms_controller.dart';
 
@@ -817,16 +818,24 @@ class _NearbyRiderCard extends StatelessWidget {
                 children: [
                   Row(
                     children: [
-                          Text(
-                            (rider.riderName ?? '').isNotEmpty ? rider.riderName! : rider.id,
-                            style: const TextStyle(
-                              fontSize: 14,
-                              fontWeight: FontWeight.w700,
-                            ),
+                      Flexible(
+                        flex: 3,
+                        child: Text(
+                          (rider.riderName ?? '').isNotEmpty
+                              ? rider.riderName!
+                              : rider.id,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          softWrap: false,
+                          style: const TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w700,
                           ),
+                        ),
+                      ),
                       if (rider.status.isNotEmpty) ...[
                         const SizedBox(width: 8),
-                        _StatusBadge(rider: rider),
+                        Flexible(flex: 2, child: _StatusBadge(rider: rider)),
                       ],
                     ],
                   ),
@@ -840,6 +849,9 @@ class _NearbyRiderCard extends StatelessWidget {
                   const SizedBox(height: 3),
                   Text(
                     '${rider.updatedAt} ${rider.respondersSummary != null ? '• ${rider.respondersSummary}' : ''}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    softWrap: false,
                     style: const TextStyle(
                       color: Color(0xFFB0B1B7),
                       fontSize: 10,
@@ -852,12 +864,18 @@ class _NearbyRiderCard extends StatelessWidget {
             Column(
               crossAxisAlignment: CrossAxisAlignment.end,
               children: [
-                Text(
-                  rider.distance,
-                  style: TextStyle(
-                    color: urgent ? const Color(0xFFE6001A) : Colors.black,
-                    fontSize: 13,
-                    fontWeight: FontWeight.w700,
+                SizedBox(
+                  width: 58,
+                  child: Text(
+                    rider.distance,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    textAlign: TextAlign.end,
+                    style: TextStyle(
+                      color: urgent ? const Color(0xFFE6001A) : Colors.black,
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700,
+                    ),
                   ),
                 ),
                 const SizedBox(height: 12),
@@ -891,6 +909,9 @@ class _StatusBadge extends StatelessWidget {
       ),
       child: Text(
         rider.status,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        softWrap: false,
         style: TextStyle(
           color: critical ? const Color(0xFFE6001A) : const Color(0xFFE35A27),
           fontSize: 9,
@@ -898,6 +919,65 @@ class _StatusBadge extends StatelessWidget {
         ),
       ),
     );
+  }
+}
+
+Future<void> _navigateToIncident(
+  BuildContext context,
+  NearbyRider rider,
+) async {
+  final latitude = rider.latitude;
+  final longitude = rider.longitude;
+  if (latitude == null || longitude == null) return;
+
+  final uri = Uri.https('www.google.com', '/maps/dir/', {
+    'api': '1',
+    'destination': '$latitude,$longitude',
+    'travelmode': 'driving',
+  });
+  try {
+    final opened = await launchUrl(uri, mode: LaunchMode.externalApplication);
+    if (!opened && context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Could not open map navigation.')),
+      );
+    }
+  } catch (error) {
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Could not open map navigation: $error')),
+      );
+    }
+  }
+}
+
+Future<void> _respondToNearbyIncident({
+  required BuildContext context,
+  required CommsController controller,
+  required NearbyRider rider,
+  required String status,
+}) async {
+  final recorded = await controller.respondToIncident(
+    incidentId: rider.id,
+    status: status,
+  );
+  if (!context.mounted) return;
+  if (!recorded) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          controller.commsError ?? 'Could not respond to incident.',
+        ),
+      ),
+    );
+    return;
+  }
+  Navigator.of(context).pop();
+  controller.selectMode(CommsMode.radioChat);
+  if (status == 'en_route' &&
+      controller.activeChannel?.incidentId == rider.id &&
+      controller.isIncidentRoomChatOpen) {
+    await controller.joinIncidentVoice();
   }
 }
 
@@ -955,10 +1035,15 @@ class _RiderLocationModal extends StatelessWidget {
                           const SizedBox(height: 4),
                           Text(
                             [
-                              'Incident ${_shortIncidentId(rider.id)}',
-                              rider.platform,
-                              rider.updatedAt.isEmpty ? null : rider.updatedAt,
-                            ].whereType<String>().where((value) => value.isNotEmpty).join(' • '),
+                                  'Incident ${_shortIncidentId(rider.id)}',
+                                  rider.platform,
+                                  rider.updatedAt.isEmpty
+                                      ? null
+                                      : rider.updatedAt,
+                                ]
+                                .whereType<String>()
+                                .where((value) => value.isNotEmpty)
+                                .join(' • '),
                             style: const TextStyle(
                               color: _kMuted,
                               fontSize: 11,
@@ -1042,21 +1127,22 @@ class _RiderLocationModal extends StatelessWidget {
                     _DetailRow(
                       icon: Icons.access_time,
                       label: 'Responders',
-                        value: rider.respondersInfo ?? 'No responder assigned',
+                      value: rider.respondersInfo ?? 'No responder assigned',
                       isCritical: false,
                     ),
                     const SizedBox(height: 16),
                     _DetailRow(
                       icon: Icons.water_drop_outlined,
                       label: 'Rider info',
-                        value: rider.riderInfo ?? 'Rider details unavailable',
+                      value: rider.riderInfo ?? 'Rider details unavailable',
                       isCritical: false,
                     ),
                     const SizedBox(height: 16),
                     _DetailRow(
                       icon: Icons.group_outlined,
                       label: 'Riders responding',
-                        value: rider.respondersSummary ?? 'No riders responding yet',
+                      value:
+                          rider.respondersSummary ?? 'No riders responding yet',
                       isCritical: false,
                     ),
                   ],
@@ -1103,17 +1189,14 @@ class _RiderLocationModal extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     ElevatedButton(
-                      onPressed: controller.isLoadingLocation
+                      onPressed: controller.isSelectingIncidentRoom
                           ? null
-                          : () async {
-                          await controller.respondToIncident(
-                            incidentId: rider.id,
-                            status: 'acknowledged',
-                          );
-                          if (!context.mounted) return;
-                          Navigator.of(context).pop();
-                          controller.selectMode(CommsMode.radioChat);
-                        },
+                          : () => _respondToNearbyIncident(
+                              context: context,
+                              controller: controller,
+                              rider: rider,
+                              status: 'en_route',
+                            ),
                       style: ElevatedButton.styleFrom(
                         backgroundColor: const Color(0xFFE6001A),
                         foregroundColor: Colors.white,
@@ -1123,7 +1206,7 @@ class _RiderLocationModal extends StatelessWidget {
                         ),
                       ),
                       child: const Text(
-                        "I'm responding - notify the channel",
+                        "I'm en route",
                         style: TextStyle(
                           fontSize: 14,
                           fontWeight: FontWeight.w600,
@@ -1135,7 +1218,11 @@ class _RiderLocationModal extends StatelessWidget {
                       children: [
                         Expanded(
                           child: OutlinedButton.icon(
-                            onPressed: () {},
+                            onPressed:
+                                rider.latitude == null ||
+                                    rider.longitude == null
+                                ? null
+                                : () => _navigateToIncident(context, rider),
                             style: OutlinedButton.styleFrom(
                               foregroundColor: Colors.black,
                               padding: const EdgeInsets.symmetric(vertical: 12),
@@ -1154,7 +1241,14 @@ class _RiderLocationModal extends StatelessWidget {
                         const SizedBox(width: 12),
                         Expanded(
                           child: OutlinedButton.icon(
-                            onPressed: () {},
+                            onPressed: controller.isSelectingIncidentRoom
+                                ? null
+                                : () => _respondToNearbyIncident(
+                                    context: context,
+                                    controller: controller,
+                                    rider: rider,
+                                    status: 'acknowledged',
+                                  ),
                             style: OutlinedButton.styleFrom(
                               foregroundColor: Colors.black,
                               padding: const EdgeInsets.symmetric(vertical: 12),
@@ -1163,9 +1257,12 @@ class _RiderLocationModal extends StatelessWidget {
                               ),
                               side: const BorderSide(color: Color(0xFFE0E0E0)),
                             ),
-                            icon: const Icon(Icons.phone, size: 18),
+                            icon: const Icon(
+                              Icons.check_circle_outline,
+                              size: 18,
+                            ),
                             label: const Text(
-                              'Call dispatch',
+                              'Acknowledge',
                               style: TextStyle(fontSize: 13),
                             ),
                           ),

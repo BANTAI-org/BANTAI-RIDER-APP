@@ -6,7 +6,7 @@ plugins {
 
 android {
     namespace = "com.example.banta_rider_app"
-    compileSdk = flutter.compileSdkVersion
+    compileSdk = 37
     ndkVersion = flutter.ndkVersion
 
     compileOptions {
@@ -52,8 +52,8 @@ android {
 }
 
 dependencies {
-    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.0.4")
-    implementation("com.cloudflare.realtimekit:core:2.1.0")
+    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.5")
+    implementation("com.cloudflare.realtimekit:core:3.3.0")
 }
 
 kotlin {

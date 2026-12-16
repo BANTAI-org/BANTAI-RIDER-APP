@@ -6,7 +6,6 @@ import 'package:geolocator/geolocator.dart';
 import '../../../core/network/api_client.dart';
 import '../../../data/services/location_service.dart';
 import '../../../data/services/pi_recording_service.dart';
-import '../../../domain/entities/incident_sos.dart';
 import '../../../domain/repositories/sos_repository.dart';
 
 class RideController extends ChangeNotifier {
@@ -23,9 +22,7 @@ class RideController extends ChangeNotifier {
 
   bool _isLoading = false;
   String? _dashboardError;
-  bool _isSosActive = false;
-  bool _isSosSending = false;
-  String? _sosError;
+  String? _sessionError;
   bool _isSessionLive = false;
   bool _hasSessionCountdown = false;
   Duration _sessionRemaining = Duration.zero;
@@ -58,12 +55,9 @@ class RideController extends ChangeNotifier {
 
   bool get isLoading => _isLoading;
   String? get dashboardError => _dashboardError;
+  String? get sessionError => _sessionError;
   String? get telemetryError => _locationError ?? _telemetryError;
-  String? get recordingError =>
-      _piLocationError ?? _recordingError;
-  bool get isSosActive => _isSosActive;
-  bool get isSosSending => _isSosSending;
-  String? get sosError => _sosError;
+  String? get recordingError => _piLocationError ?? _recordingError;
   bool get isSessionLive => _isSessionLive;
   String get sessionCountdown {
     if (!_hasSessionCountdown) return 'No end time set';
@@ -261,55 +255,12 @@ class RideController extends ChangeNotifier {
     _locationError = null;
   }
 
-  /// Sends a manual SOS incident report. Returns true if the server accepted it.
-  Future<bool> triggerManualSos() async {
-    if (_isSosSending || _isSosActive) return false;
-
-    _isSosSending = true;
-    _sosError = null;
-    notifyListeners();
-    try {
-      final position = await _locationService.currentPosition();
-      if (position == null) {
-        _sosError = 'Could not get your location. Check GPS and permissions.';
-        return false;
-      }
-
-      await _sosRepository.createManualSos(
-        latitude: position.latitude,
-        longitude: position.longitude,
-        threatType: ThreatType.other,
-        threatCategory: ThreatCategory.assist,
-        triggerSource: TriggerSource.manualSos,
-      );
-      _isSosActive = true;
-      return true;
-    } on ApiException catch (error) {
-      _sosError = 'SOS failed (${error.statusCode}): ${error.message}';
-      return false;
-    } catch (error) {
-      _sosError = 'SOS failed before reaching the server: $error';
-      return false;
-    } finally {
-      _isSosSending = false;
-      notifyListeners();
-    }
-  }
-
-  Future<bool> clearManualSos() async {
-    // TODO(backend): No cancel/resolve endpoint yet. This only resets the app
-    // state, so the command center still sees the incident as open.
-    _isSosActive = false;
-    notifyListeners();
-    return true;
-  }
-
   Future<void> startSession({Duration? duration}) async {
     final selected = duration ?? _selectedDuration;
     if (selected <= Duration.zero) return;
 
     _setLoading(true);
-    _sosError = null;
+    _sessionError = null;
     try {
       await _sosRepository.changeDuty(
         dutyStatus: 'on_duty',
@@ -322,7 +273,7 @@ class RideController extends ChangeNotifier {
       _startSessionTelemetry();
       await _refreshTelemetry();
     } on ApiException catch (error) {
-      _sosError =
+      _sessionError =
           'Could not start session (${error.statusCode}): ${error.message}';
     } finally {
       _setLoading(false);
@@ -331,7 +282,7 @@ class RideController extends ChangeNotifier {
 
   Future<void> endSession() async {
     _setLoading(true);
-    _sosError = null;
+    _sessionError = null;
     try {
       await _sosRepository.changeDuty(dutyStatus: 'off_duty');
       _isSessionLive = false;
@@ -341,7 +292,7 @@ class RideController extends ChangeNotifier {
       _stopSessionTelemetry();
       await _stopPiRecording();
     } on ApiException catch (error) {
-      _sosError =
+      _sessionError =
           'Could not end session (${error.statusCode}): ${error.message}';
     } finally {
       _setLoading(false);

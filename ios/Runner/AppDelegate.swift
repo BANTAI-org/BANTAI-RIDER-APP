@@ -310,11 +310,11 @@ private final class RealtimeKitVoiceBridge: NSObject, RtkMeetingRoomEventListene
           self.releaseAfterLeave(meeting, result: result)
         },
         onFailure: { error in
-          self.releaseAfterLeave(
-            meeting,
-            result: result,
-            error: String(describing: error)
+          NSLog(
+            "RealtimeKit leaveRoom failed; releasing the voice session anyway: %@",
+            String(describing: error)
           )
+          self.releaseAfterLeave(meeting, result: result)
         }
       )
     } else {
@@ -337,11 +337,11 @@ private final class RealtimeKitVoiceBridge: NSObject, RtkMeetingRoomEventListene
           self.releaseAfterLeave(meeting, result: result)
         },
         onFailure: { error in
-          self.releaseAfterLeave(
-            meeting,
-            result: result,
-            error: String(describing: error)
+          NSLog(
+            "RealtimeKit leaveRoom failed; releasing the voice session anyway: %@",
+            String(describing: error)
           )
+          self.releaseAfterLeave(meeting, result: result)
         }
       )
     } else {
@@ -359,11 +359,20 @@ private final class RealtimeKitVoiceBridge: NSObject, RtkMeetingRoomEventListene
         self.finishLeave(meeting, result: result, error: error)
       },
       onFailure: { releaseError in
-        self.finishLeave(
-          meeting,
-          result: result,
-          error: error ?? String(describing: releaseError)
-        )
+        let releaseMessage = String(describing: releaseError)
+        if releaseMessage.contains("1006") {
+          NSLog(
+            "RealtimeKit release reported WebSocket closure 1006 after leaving: %@",
+            releaseMessage
+          )
+          self.finishLeave(meeting, result: result, error: error)
+        } else {
+          self.finishLeave(
+            meeting,
+            result: result,
+            error: error ?? releaseMessage
+          )
+        }
       }
     )
   }

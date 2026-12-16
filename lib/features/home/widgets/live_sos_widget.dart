@@ -123,16 +123,25 @@ class LiveSosWidget extends StatelessWidget {
                       ),
                 label: Text(
                   isSosSending
-                      ? 'Sending Manual SOS...'
+                      ? isSosActive
+                            ? 'Cancelling rescue...'
+                            : 'Sending SOS...'
                       : isSosActive
-                      ? 'Cancel Manual SOS'
-                      : 'Send Manual SOS',
+                      ? 'Stand down responders'
+                      : 'Send Emergency SOS',
                 ),
                 style: ElevatedButton.styleFrom(
-                  backgroundColor: const Color(0xFFFF3B38),
-                  foregroundColor: Colors.white,
-                  elevation: 4,
+                  backgroundColor: isSosActive
+                      ? Colors.white
+                      : const Color(0xFFFF3B38),
+                  foregroundColor: isSosActive
+                      ? const Color(0xFFE60012)
+                      : Colors.white,
+                  elevation: isSosActive ? 0 : 4,
                   shadowColor: const Color(0x55FF3B38),
+                  side: isSosActive
+                      ? const BorderSide(color: Color(0xFFE60012))
+                      : BorderSide.none,
                   shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(18),
                   ),
