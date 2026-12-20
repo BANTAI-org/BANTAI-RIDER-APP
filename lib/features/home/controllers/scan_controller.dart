@@ -29,7 +29,7 @@ enum ProvisioningStep {
 }
 
 class ScanController extends ChangeNotifier {
-  static const piHealthCheckInterval = Duration(seconds: 10);
+  static const piHealthCheckInterval = Duration(seconds: 30);
 
   ScanController({
     ProvisioningService? provisioningService,
@@ -168,9 +168,7 @@ class ScanController extends ChangeNotifier {
 
     _piStreamCandidates = uniqueCandidates;
     final currentUrl = _piStreamUrl;
-    if (currentUrl != null &&
-        uniqueCandidates.isNotEmpty &&
-        currentUrl == uniqueCandidates.first) {
+    if (currentUrl != null && uniqueCandidates.contains(currentUrl)) {
       final currentHealth = await _checkPiHealth(currentUrl);
       if (currentHealth != null) {
         _piStreamUrl = currentHealth.key;
@@ -179,15 +177,15 @@ class ScanController extends ChangeNotifier {
       }
     }
 
-    final fallbackCandidates = uniqueCandidates.where(
+    for (final candidate in uniqueCandidates.where(
       (candidate) => candidate != currentUrl,
-    );
-    final checks = await Future.wait(fallbackCandidates.map(_checkPiHealth));
-    for (final health in checks) {
-      if (health == null) continue;
-      _piStreamUrl = health.key;
-      _piHealth = health.value;
-      return;
+    )) {
+      final health = await _checkPiHealth(candidate);
+      if (health != null) {
+        _piStreamUrl = health.key;
+        _piHealth = health.value;
+        return;
+      }
     }
     _piStreamUrl = null;
     _piHealth = null;
@@ -197,7 +195,7 @@ class ScanController extends ChangeNotifier {
     try {
       final response = await http
           .get(Uri.parse('$baseUrl${NetworkSettings.healthPath}'))
-          .timeout(const Duration(seconds: 2));
+          .timeout(const Duration(seconds: 3));
       if (response.statusCode < 200 || response.statusCode >= 300) return null;
 
       final payload = jsonDecode(response.body);

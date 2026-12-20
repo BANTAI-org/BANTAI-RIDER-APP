@@ -6,6 +6,10 @@ import 'package:bantai_rider_app/core/storage/auth_token_storage.dart';
 import 'package:bantai_rider_app/features/home/controllers/scan_controller.dart';
 
 void main() {
+  test('uses a low-frequency Pi health polling interval', () {
+    expect(ScanController.piHealthCheckInterval, const Duration(seconds: 30));
+  });
+
   test(
     'pairs provisioned Pi using the signed-in driver and hardware serial',
     () async {
