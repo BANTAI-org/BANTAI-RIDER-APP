@@ -44,18 +44,18 @@ jobs:
           fi
           echo "Environment secret is available."
 
-      - name: Create .env file
+      - name: Debug environment secret
         env:
           BUILD_ENV: ${{ secrets['build env'] }}
         run: |
-          printf '%s' "$BUILD_ENV" > .env
+          echo "Secret length: ${#BUILD_ENV}"
 
-          if [ ! -s .env ]; then
-            echo "::error::.env file is empty or missing."
+          if [ -z "$BUILD_ENV" ]; then
+            echo "::error::Secret was not retrieved."
             exit 1
           fi
 
-          echo ".env successfully created."
+          echo "Secret retrieved successfully."
 
       - name: Run Flutter tests
         run: flutter test
