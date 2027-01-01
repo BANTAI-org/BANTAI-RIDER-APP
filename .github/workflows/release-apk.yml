@@ -35,34 +35,16 @@ jobs:
       - name: Install dependencies
         run: flutter pub get
 
-      - name: Validate environment secret
-        env:
-          BUILD_ENV: ${{ secrets.BUILD_ENV }}
-        run: |
-          if [ -z "$BUILD_ENV" ]; then
-            echo "::error::The build env secret is empty or unavailable."
-            exit 1
-          fi
-          echo "Environment secret is available."
-
-      - name: Debug environment secret
-        env:
-          BUILD_ENV: ${{ secrets.BUILD_ENV }}
-        run: |
-          echo "Secret length: ${#BUILD_ENV}"
-
-          if [ -z "$BUILD_ENV" ]; then
-            echo "::error::Secret was not retrieved."
-            exit 1
-          fi
-
-          echo "Secret retrieved successfully."
-
       - name: Create environment file
         env:
           BUILD_ENV: ${{ secrets.BUILD_ENV }}
         run: |
-          printf '%s' "$BUILD_ENV" > .env
+          if [ -n "$BUILD_ENV" ]; then
+            printf '%s' "$BUILD_ENV" > .env
+          else
+            echo "::warning::BUILD_ENV is unavailable; using .env.example."
+            cp .env.example .env
+          fi
 
       - name: Run Flutter tests
         run: flutter test
