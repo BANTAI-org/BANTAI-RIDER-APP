@@ -39,9 +39,9 @@ jobs:
         run: |
           printf '%s' "$BUILD_ENV" > .env
           test -f .env && echo ".env successfully created"
-          est -s .env && echo ".env is not empty"
-      - name: Run Flutter tests
-        run: flutter test
+          test -s .env && echo ".env is not empty"
+            - name: Run Flutter tests
+              run: flutter test
 
       - name: Build release APK
         run: flutter build apk --release
