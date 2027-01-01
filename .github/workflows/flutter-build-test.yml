@@ -19,7 +19,7 @@ jobs:
   android:
     name: Android Build and Test
     runs-on: ubuntu-latest
-    environment: build env
+    environment: BUILD_ENV
 
     steps:
       - name: Checkout
