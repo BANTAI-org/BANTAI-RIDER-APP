@@ -180,6 +180,31 @@ private final class RealtimeKitVoiceBridge: NSObject, RtkMeetingRoomEventListene
     finishJoin(error: String(describing: error))
   }
 
+  func onActiveTabUpdate(
+    meeting: RealtimeKitClient,
+    activeTab: ActiveTab
+  ) {}
+
+  func onMeetingEnded() {}
+
+  func onMeetingInitCompleted(meeting: RealtimeKitClient) {}
+
+  func onMeetingInitFailed(error: MeetingError) {
+    finishJoin(error: String(describing: error))
+  }
+
+  func onMeetingInitStarted() {}
+
+  func onMeetingRoomJoinStarted() {}
+
+  func onMeetingRoomLeaveCompleted() {}
+
+  func onMeetingRoomLeaveStarted() {}
+
+  func onMediaConnectionUpdate(update: MediaConnectionUpdate) {}
+
+  func onSocketConnectionUpdate(newState: SocketConnectionState) {}
+
   private func finishJoin(error: String? = nil) {
     let result = pendingJoinResult
     pendingJoinResult = nil
