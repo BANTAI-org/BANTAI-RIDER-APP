@@ -33,6 +33,13 @@ jobs:
       - name: Install dependencies
         run: flutter pub get
 
+      - name: Create .env file
+        env:
+          BUILD_ENV: ${{ secrets['build env'] }}
+        run: |
+          printf '%s' "$BUILD_ENV" > .env
+          test -f .env && echo ".env successfully created"
+          est -s .env && echo ".env is not empty"
       - name: Run Flutter tests
         run: flutter test
 
