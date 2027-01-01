@@ -38,6 +38,9 @@ void main() {
   Map<String, dynamic> body() =>
       jsonDecode(request.body) as Map<String, dynamic>;
 
+  String requestPath(String path) =>
+      Uri.parse('${NetworkSettings.baseUrl}$path').path;
+
   test('login posts credentials and parses tokens', () async {
     final tokens = await dataSource(
       response: {
@@ -46,7 +49,7 @@ void main() {
       },
     ).login(email: 'rider@example.com', password: 'password');
 
-    expect(request.url.path, NetworkSettings.signInPath);
+    expect(request.url.path, requestPath(NetworkSettings.signInPath));
     expect(body(), {'email': 'rider@example.com', 'password': 'password'});
     expect(request.headers.containsKey('cookie'), isFalse);
     expect(tokens.accessToken, 'access-token');
@@ -58,14 +61,14 @@ void main() {
       response: {'accessToken': 'access-token'},
     ).loginWithGoogle(idToken: 'google-id-token');
 
-    expect(request.url.path, NetworkSettings.googleSignInPath);
+    expect(request.url.path, requestPath(NetworkSettings.googleSignInPath));
     expect(body(), {'idToken': 'google-id-token'});
   });
 
   test('OTP send posts the mobile number', () async {
     await dataSource().otpSend(contactNumber: '+639171234567');
 
-    expect(request.url.path, NetworkSettings.otpSendPath);
+    expect(request.url.path, requestPath(NetworkSettings.otpSendPath));
     expect(body(), {'m_number': '+639171234567'});
   });
 
@@ -75,7 +78,10 @@ void main() {
       otpCode: '123456',
     );
 
-    expect(request.url.path, NetworkSettings.otpVerificationSignupPath);
+    expect(
+      request.url.path,
+      requestPath(NetworkSettings.otpVerificationSignupPath),
+    );
     expect(body(), {'m_number': '+639171234567', 'otp_code': '123456'});
   });
 
@@ -108,7 +114,10 @@ void main() {
       response: {'accessToken': 'access-token'},
     ).signup(registration);
 
-    expect(request.url.path, NetworkSettings.driverRegistrationPath);
+    expect(
+      request.url.path,
+      requestPath(NetworkSettings.driverRegistrationPath),
+    );
     expect(body(), registration.toJson());
     expect(tokens.accessToken, 'access-token');
   });
@@ -118,7 +127,10 @@ void main() {
       response: {'resend_after_seconds': 45.8},
     ).otpForgotPasswordOtpSend(email: 'rider@example.com');
 
-    expect(request.url.path, NetworkSettings.forgotPasswordRequestPath);
+    expect(
+      request.url.path,
+      requestPath(NetworkSettings.forgotPasswordRequestPath),
+    );
     expect(body(), {'email': 'rider@example.com'});
     expect(resendAfter, 45);
   });
@@ -147,7 +159,10 @@ void main() {
       otpCode: '123456',
     );
 
-    expect(request.url.path, NetworkSettings.forgotPasswordVerifyPath);
+    expect(
+      request.url.path,
+      requestPath(NetworkSettings.forgotPasswordVerifyPath),
+    );
     expect(body(), {'m_number': '+639171234567', 'otp_code': '123456'});
     expect(resetToken, 'reset-token');
   });
@@ -160,7 +175,7 @@ void main() {
       },
     ).refresh(refreshToken: 'stored-refresh-token');
 
-    expect(request.url.path, NetworkSettings.refreshPath);
+    expect(request.url.path, requestPath(NetworkSettings.refreshPath));
     expect(request.headers['cookie'], 'refresh_token=stored-refresh-token');
     expect(body(), isEmpty);
     expect(tokens.accessToken, 'new-access-token');
@@ -169,7 +184,7 @@ void main() {
   test('logout posts to the authenticated logout endpoint', () async {
     await dataSource().logout();
 
-    expect(request.url.path, NetworkSettings.logoutPath);
+    expect(request.url.path, requestPath(NetworkSettings.logoutPath));
     expect(body(), isEmpty);
   });
 
@@ -179,7 +194,10 @@ void main() {
       newPassword: 'new-password',
     );
 
-    expect(request.url.path, NetworkSettings.forgotPasswordResetPath);
+    expect(
+      request.url.path,
+      requestPath(NetworkSettings.forgotPasswordResetPath),
+    );
     expect(
       body(),
       {'reset_token': 'reset-token', 'new_password': 'new-password'},
