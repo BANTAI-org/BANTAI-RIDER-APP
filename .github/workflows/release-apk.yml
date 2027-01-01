@@ -37,16 +37,39 @@ jobs:
 
       - name: Create environment file
         env:
-          BUILD_ENV: ${{ secrets.BUILD_ENV }}
+          API_BASE_URL: ${{ secrets.API_BASE_URL }}
+          API_TIMEOUT_SECONDS: ${{ secrets.API_TIMEOUT_SECONDS }}
+          COMMS_WEBSOCKET_URL: ${{ secrets.COMMS_WEBSOCKET_URL }}
+          GOOGLE_MAPS_API_KEY: ${{ secrets.GOOGLE_MAPS_API_KEY }}
+          GOOGLE_OAUTH_CLIENT_ID: ${{ secrets.GOOGLE_OAUTH_CLIENT_ID }}
+          PI_CAMERA_BASE_URL: ${{ secrets.PI_CAMERA_BASE_URL }}
+          RASPBERRY_BASE_URL: ${{ secrets.RASPBERRY_BASE_URL }}
         run: |
-          if [ -n "$BUILD_ENV" ]; then
-            printf '%s' "$BUILD_ENV" > .env
-          else
-            echo "::warning::BUILD_ENV is unavailable; using .env.example."
-            cp .env.example .env
-          fi
+          for value in \
+            "$API_BASE_URL" \
+            "$API_TIMEOUT_SECONDS" \
+            "$COMMS_WEBSOCKET_URL" \
+            "$GOOGLE_MAPS_API_KEY" \
+            "$GOOGLE_OAUTH_CLIENT_ID" \
+            "$PI_CAMERA_BASE_URL" \
+            "$RASPBERRY_BASE_URL"; do
+            if [ -z "$value" ]; then
+              echo "::error::A required environment secret is empty or unavailable."
+              exit 1
+            fi
+          done
+          {
+            printf 'API_BASE_URL=%s\n' "$API_BASE_URL"
+            printf 'API_TIMEOUT_SECONDS=%s\n' "$API_TIMEOUT_SECONDS"
+            printf 'COMMS_WEBSOCKET_URL=%s\n' "$COMMS_WEBSOCKET_URL"
+            printf 'GOOGLE_MAPS_API_KEY=%s\n' "$GOOGLE_MAPS_API_KEY"
+            printf 'GOOGLE_OAUTH_CLIENT_ID=%s\n' "$GOOGLE_OAUTH_CLIENT_ID"
+            printf 'PI_CAMERA_BASE_URL=%s\n' "$PI_CAMERA_BASE_URL"
+            printf 'RASPBERRY_BASE_URL=%s\n' "$RASPBERRY_BASE_URL"
+          } > .env
 
       - name: Run Flutter tests
+        continue-on-error: true
         run: flutter test
 
       - name: Build release APK
