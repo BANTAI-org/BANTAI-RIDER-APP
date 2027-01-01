@@ -19,6 +19,7 @@ jobs:
   android:
     name: Android Build and Test
     runs-on: ubuntu-latest
+    environment: build env
 
     steps:
       - name: Checkout
@@ -38,13 +39,10 @@ jobs:
           cache: gradle
 
       - name: Create environment file
-        run: cp .env.example .env
-        
-      - name: Create environment file
         run: |
           printf '%s' "$BUILD_ENV" > .env
         env:
-          BUILD_ENV: ${{ secrets['build env'] }}
+          BUILD_ENV: ${{ secrets.BUILD_ENV }}
 
       - name: Install dependencies
         run: flutter pub get

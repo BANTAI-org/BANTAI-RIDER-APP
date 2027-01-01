@@ -14,6 +14,7 @@ jobs:
   build:
     name: Build Rider APK
     runs-on: ubuntu-latest
+    environment: build env
 
     steps:
       - name: Checkout repository
@@ -36,7 +37,7 @@ jobs:
 
       - name: Validate environment secret
         env:
-          BUILD_ENV: ${{ secrets['build env'] }}
+          BUILD_ENV: ${{ secrets.BUILD_ENV }}
         run: |
           if [ -z "$BUILD_ENV" ]; then
             echo "::error::The build env secret is empty or unavailable."
@@ -46,7 +47,7 @@ jobs:
 
       - name: Debug environment secret
         env:
-          BUILD_ENV: ${{ secrets['build env'] }}
+          BUILD_ENV: ${{ secrets.BUILD_ENV }}
         run: |
           echo "Secret length: ${#BUILD_ENV}"
 
@@ -56,6 +57,12 @@ jobs:
           fi
 
           echo "Secret retrieved successfully."
+
+      - name: Create environment file
+        env:
+          BUILD_ENV: ${{ secrets.BUILD_ENV }}
+        run: |
+          printf '%s' "$BUILD_ENV" > .env
 
       - name: Run Flutter tests
         run: flutter test
