@@ -301,7 +301,10 @@ class ProfileController extends ChangeNotifier {
         return;
       }
 
-      await _authRepository.linkGoogleAccount(idToken: credential.idToken);
+      await _authRepository.linkGoogleAccount(
+        idToken: credential.idToken,
+        email: credential.email,
+      );
       _googleConnected = true;
       notifyListeners();
     } catch (error) {
